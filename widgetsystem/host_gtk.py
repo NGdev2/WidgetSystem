@@ -3,6 +3,7 @@ below all normal windows, is hidden from Alt-Tab/taskbar/overview, and only acce
 mouse input where widgets actually are (XShape input region). Everything else
 clicks through to the desktop.
 """
+import ctypes
 import os
 
 WAYLAND_SESSION = bool(os.environ.get("WAYLAND_DISPLAY")) or os.environ.get("XDG_SESSION_TYPE") == "wayland"
@@ -14,10 +15,11 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0")
 gi.require_version("WebKit2", "4.1")
 gi.require_foreign("cairo")
 import cairo  # noqa: E402
-from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
+from gi.repository import Gdk, GdkX11, GLib, Gtk, WebKit2  # noqa: E402,F401  (GdkX11: Gdk.Window.get_xid)
 
 
 class GtkHost:
@@ -25,6 +27,7 @@ class GtkHost:
         self.app = app
         self._region_key = None
         self._back_timer = 0
+        self._xlib = None           # (libX11, Display*) for focus without raising (Wayland), False if unavailable
         self.win = Gtk.Window(title="WidgetSystem")
         self.win.set_wmclass("widgetsystem", "WidgetSystem")
         self.win.set_decorated(False)
@@ -141,17 +144,42 @@ class GtkHost:
 
     def _on_press(self, _view, event):
         if not self.win.is_active():
-            self.win.present_with_time(event.time)
+            self._take_focus(event.time)    # keyboard focus for typing and Esc
         if WAYLAND_SESSION:
-            self._send_to_back_soon()   # GNOME raises a window on click: go back under the apps
+            # GNOME raises a window that is clicked for real: go back under the apps right away, in this same
+            # main-loop turn, instead of 150 ms later (WS-10). Lowering keeps the keyboard focus.
+            self._send_to_back()
         return False
+
+    def _take_focus(self, time):
+        """Keyboard focus for the layer. On Wayland this is a plain XSetInputFocus: Mutter follows it (and
+        updates _NET_ACTIVE_WINDOW) without raising, while activating the window (present) raises the whole
+        layer above the apps (WS-10). X11 sessions keep present(): keep-below windows aren't raised."""
+        if WAYLAND_SESSION and self._xlib is not False:
+            try:
+                if self._xlib is None:
+                    x = ctypes.cdll.LoadLibrary("libX11.so.6")
+                    x.XOpenDisplay.restype = ctypes.c_void_p
+                    x.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+                    x.XFlush.argtypes = [ctypes.c_void_p]
+                    dpy = x.XOpenDisplay(None)   # our own connection; GDK ignores X errors on displays it didn't open
+                    self._xlib = (x, dpy) if dpy else False
+                if self._xlib:
+                    x, dpy = self._xlib
+                    x.XSetInputFocus(dpy, self.win.get_window().get_xid(), 2, time)   # 2 = RevertToParent
+                    x.XFlush(dpy)
+                    return
+            except (OSError, AttributeError) as e:
+                self.app.log(f"[host] focus without raise unavailable ({e}); using present()")
+                self._xlib = False
+        self.win.present_with_time(time)
 
     def focus(self):
         def do():
-            self.win.present_with_time(Gdk.CURRENT_TIME)
+            self._take_focus(Gdk.CURRENT_TIME)
             self.view.grab_focus()
             if WAYLAND_SESSION:
-                self._send_to_back_soon()
+                self._send_to_back()
             return False
         GLib.idle_add(do)
 
@@ -164,10 +192,12 @@ class GtkHost:
     def _send_to_back_soon(self, delay=150):
         if self._back_timer:
             GLib.source_remove(self._back_timer)
-        self._back_timer = GLib.timeout_add(delay, self._send_to_back)
+        self._back_timer = GLib.timeout_add(delay, lambda: setattr(self, "_back_timer", 0) or self._send_to_back())
         return False
 
     def _send_to_back(self):
+        if self._back_timer:
+            GLib.source_remove(self._back_timer)
         self._back_timer = 0
         gw = self.win.get_window()
         if gw is None:
@@ -177,6 +207,7 @@ class GtkHost:
         poke.set_default_size(1, 1)
         poke.move(-20, -20)
         poke.show()
+        gw.get_display().flush()   # send the lower now, not at the end of this main-loop turn
         GLib.timeout_add(80, lambda: (poke.destroy(), False)[1])
         return False
 
