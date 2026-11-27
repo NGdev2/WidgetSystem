@@ -117,6 +117,7 @@ const ICONS = {
 };
 
 // ---------------------------------------------------------------- Instance
+let mountCounter = 0;
 class Instance {
   constructor(cfg) {
     this.cfg = cfg;
@@ -273,6 +274,7 @@ class Instance {
     this.protect = [];
     this.tearable = true;
     this.mounted = true;
+    this.mountSeq = Date.now() * 1000 + (mountCounter = (mountCounter + 1) % 1000);   // WS-1: grows across reloads too
 
     const ro = new ResizeObserver(([e]) => this.emit('resize', { w: e.contentRect.width, h: e.contentRect.height }));
     ro.observe(content);
@@ -303,6 +305,10 @@ class Instance {
     this.actors.clear();
     for (const b of [...this.bubbles.values()]) b.close();
     tickets.instanceGone(this);
+    if (this.cap) { // WS-1: retire this mount's capability key
+      this.cap.then((cap) => call('instance.revoke', { cap }), () => {}).catch(() => {});
+      this.cap = null;
+    }
     updatePointerTracking();
   }
 
@@ -464,7 +470,17 @@ function makeCtx(inst) {
     if (name === 'pointer') updatePointerTracking();
     return () => { inst.listeners.get(name)?.delete(fn); if (name === 'pointer') updatePointerTracking(); };
   };
-  const hostCall = (method, params = {}) => call(method, { widget: m.id, ...params });
+  const hostCall = (method, params = {}) => call(method, { ...params, widget: m.id });
+  // Permission-gated calls (run, fetch) carry this instance's capability key. The server checks the
+  // permission against the manifest the key was issued for, never a widget id in the request (WS-1).
+  // Each mount has its own number, so a late grant from an earlier mount can't retire this mount's key, and
+  // code left over from an earlier mount gets no key at all.
+  const mount = inst.mountSeq;
+  const privCall = async (method, params) => {
+    if (!inst.mounted || inst.mountSeq !== mount) throw new Error(`${m.id}: widget is not mounted`);
+    inst.cap ??= call('instance.grant', { instance: inst.id, widget: m.id, mount }).catch((e) => { inst.cap = null; throw e; });
+    return call(method, { ...params, widget: m.id, cap: await inst.cap });
+  };
 
   // One overlay host per layer: 'back' sits behind an expanded widget, 'front' above it.
   const rootFor = (layer = 'back') => {
@@ -622,8 +638,8 @@ function makeCtx(inst) {
       notify: (title, body = '') => hostCall('notify', { title, body }),
       stats: () => hostCall('stats'),
       open: (url) => hostCall('open', { url }),
-      fetch: (url, opts = {}) => hostCall('fetch', { url, ...opts }),
-      run: (cmd, opts = {}) => hostCall('run', { cmd, ...opts }),
+      fetch: (url, opts = {}) => privCall('fetch', { ...opts, url }),
+      run: (cmd, opts = {}) => privCall('run', { ...opts, cmd }),
       apps: () => hostCall('apps'),
       desktopItems: () => hostCall('desktopItems'),
       focus: () => { focusInstance(inst); return hostCall('host.focus'); },

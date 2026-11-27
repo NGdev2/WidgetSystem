@@ -300,6 +300,21 @@ Collapsing the sheet clears all tears. Users can switch tears off in the ✦ men
 | `desktopItems()` | — | the contents of `~/Desktop`: `[{name, path, kind: 'file'\|'dir'\|'app', mime, iconUrl}]` (read-only) |
 | `focus()` | — | give the widget layer keyboard focus (for example, when a game starts). It stays below other windows |
 
+**Permissions are a declaration, not a boundary.** `permissions` tells the user what a widget means
+to do: the Navigator shows it at install time and asks before installing a widget that wants `shell`
+or `network`. The core checks it for `ctx.host.run` and `ctx.host.fetch`: the shell attaches a key
+the core issued for your instance, and the core checks the permission against your own
+`widget.json`. A `widget` field in the options is ignored, so a widget can't borrow another
+widget's permission through `ctx.host` by accident or by passing another id.
+
+That check only binds widgets that use `ctx.host`. All widgets run in one page with the shell, so
+any widget's code can talk to the core directly (for example by importing the shell's bridge module,
+`/shell/lib/bridge.js`) and get any permission, and it can read other widgets' state. **Every
+installed widget runs with full access to the core and to your account.** "Asks for no
+permissions" does not make a widget safe. Install only widgets whose code you trust, as you would
+any other program. Real isolation would need each widget in its own origin (for example an iframe
+per widget); WidgetSystem doesn't do that today.
+
 Icons: `/icon?name=<icon-name>&size=<px>` serves any icon from the current GTK icon theme.
 `iconUrl` fields already point there.
 

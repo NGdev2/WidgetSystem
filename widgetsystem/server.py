@@ -74,6 +74,10 @@ class App:
         self.debug = debug
         self.bus = Bus()
         self.host = None            # set by the GTK host when present
+        # Widget capabilities (WS-1): the shell asks for one key per widget instance; privileged calls
+        # carry it and are checked against the manifest of the widget the key was issued to.
+        self.caps = {}              # cap key -> {"widget": id, "instance": id}
+        self.caps_lock = threading.Lock()
         self.sys = SysInfo()
         self.log_lock = threading.Lock()
         self.registry = Registry(self.store, self.log)
@@ -144,10 +148,31 @@ class App:
                 self.log(f"[watch] {e}")
 
     # API
+    def _grant(self, instance, widget, mount=0):
+        """Issue the capability key for one mount of a widget instance. `mount` increases with every mount:
+        the key retires the instance's keys from earlier mounts, and a late grant from an earlier mount is
+        refused instead of retiring the newer key (requests can be handled out of order)."""
+        if not self.registry.get(widget):
+            raise KeyError(f"no widget with id {widget!r}")
+        instance, mount = str(instance), float(mount or 0)
+        key = secrets.token_urlsafe(18)
+        with self.caps_lock:
+            mine = [(k, c) for k, c in self.caps.items() if c["instance"] == instance]
+            if any(c["mount"] > mount for _, c in mine):
+                raise PermissionError("stale grant: the widget was remounted")
+            for k, _ in mine:
+                del self.caps[k]
+            self.caps[key] = {"widget": widget, "instance": instance, "mount": mount}
+        return key
+
     def _require_perm(self, params, perm):
-        m = self.registry.get(params.get("widget", ""))
+        """Permission check for privileged calls. The widget is the one the capability key was issued
+        to; a client-supplied "widget" id is never trusted (WS-1)."""
+        cap = self.caps.get(params.get("cap") or "")
+        m = self.registry.get(cap["widget"]) if cap else None
         if not m or perm not in m.get("permissions", []):
             raise PermissionError(f"widget needs '{perm}' permission in widget.json")
+        return m
 
     def api(self, method, p):
         if method == "state":
@@ -166,6 +191,12 @@ class App:
             self.layout_cache = p["layout"]
             self.store.save_layout(p["layout"])
             return True
+        if method == "instance.grant":   # shell only: one capability key per mounted widget instance
+            return self._grant(p["instance"], p["widget"], p.get("mount", 0))
+        if method == "instance.revoke":
+            with self.caps_lock:
+                self.caps.pop(p.get("cap") or "", None)
+            return True
         if method == "storage.get":
             return self.store.storage_get(p["scope"])
         if method == "storage.set":
@@ -178,7 +209,7 @@ class App:
             self.log(f"[{p.get('source', 'shell')}] {p.get('level', 'info')}: {p.get('message', '')}")
             return True
         if method == "notify":
-            subprocess.Popen(["notify-send", "-a", "WidgetSystem", str(p.get("title", "")), str(p.get("body", ""))])
+            subprocess.Popen(["notify-send", "-a", "WidgetSystem", "--", str(p.get("title", "")), str(p.get("body", ""))])
             return True
         if method == "stats":
             return self.sys.stats()
