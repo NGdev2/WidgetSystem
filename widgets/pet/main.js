@@ -2,6 +2,9 @@
 // creature itself is an interactive overlay element that roams the whole desktop and
 // uses other widgets as platforms.
 const G = 1500;              // gravity px/s²
+const TALL = 50;             // Mochi's height above its feet (style.css: .pet height / margin-top)
+const HEAD = TALL + 4;       // feet never go higher than this, so the head stays on screen (WS-2)
+const ROOM = 120;            // a surface this close to the top edge leaves no room for Mochi + a speech bubble
 const PHRASES = ['hi!', 'nice wallpaper', '♪ la la la', 'what are we doing today?', 'boop', 'I like it up here',
   'don\'t forget to drink water', '*yawn*', 'you\'re doing great', 'is it snack time?'];
 
@@ -44,9 +47,27 @@ export function mount(ctx) {
   const applyColor = () => el.style.setProperty('--c', ctx.settings.color);
   applyColor();
 
+  // Home is the top of the nest. When the nest sits too close to the top edge, Mochi lives on a little
+  // porch beside it instead (like fsck beside its dock), and surfaces that high aren't stood on (WS-2).
+  const porch = () => {
+    const r = ctx.frame.getRect(), w = 80;
+    if (r.y >= ROOM) return null;
+    const right = r.x + r.w + w + 8 <= ctx.desktop.size().w;
+    return { x: right ? r.x + r.w : r.x - w, y: r.y + r.h, w, h: 0, porch: true, id: 'porch' };
+  };
+  const homeSpot = () => {
+    const p = porch(), r = ctx.frame.getRect();
+    return p ? { x: p.x + p.w / 2, y: p.y } : { x: r.x + r.w / 2, y: r.y };
+  };
   let platforms = [];
   const updatePlatforms = (list = ctx.desktop.widgets()) => {
-    platforms = list.filter((w) => !w.expanded).map((w) => w.rect);
+    platforms = list.filter((w) => !w.expanded && w.rect.y >= ROOM).map((w) => ({ ...w.rect, id: w.id }));
+    const p = porch();
+    if (p) platforms.push(p);
+    if (!pet.ground || pet.dragged) return;
+    // The nest was dragged up too high with Mochi on it: hop onto the porch instead of falling off.
+    if (p && pet.on === ctx.id) goHome();
+    else if (groundY() !== pet.y) wakeLoop();       // the platform under Mochi moved: follow it now
   };
   updatePlatforms();
   ctx.on('layout', updatePlatforms);
@@ -59,22 +80,39 @@ export function mount(ctx) {
     return best;
   };
   const surfaceOf = (y) => platforms.find((r) => Math.abs(r.y - y) < 3 && pet.x > r.x && pet.x < r.x + r.w);
+  // While standing, Mochi follows the platform it stands on (pet.on), however far that one moved between
+  // two checks (a nest being dragged); otherwise its feet go to the highest surface under it.
+  const standing = () => pet.on && platforms.find((r) => r.id === pet.on && pet.x > r.x + 8 && pet.x < r.x + r.w - 8);
+  const groundY = () => standing()?.y ?? support(pet.x, pet.y);
+  const onAt = (y) => platforms.find((r) => r.y === y && pet.x > r.x + 8 && pet.x < r.x + r.w - 8)?.id ?? null;
 
-  // start on top of the nest
-  const home = ctx.frame.getRect();
-  pet.x = home.x + home.w / 2;
+  // start at home: on top of the nest, or on its porch
+  const home = homeSpot();
+  pet.x = home.x;
   pet.y = home.y;
   pet.ground = true;
+  pet.on = onAt(pet.y);
 
+  // A ballistic jump through (x, y). The flight time is long enough that Mochi is already falling when
+  // it gets there (the landing test needs vy > 0): a target far above used to be passed while still
+  // rising, and Mochi flew on to the screen edge (WS-3). The target must leave head room (HEAD).
   function jumpTo(x, y) {
-    const T = 0.55 + Math.min(0.5, Math.abs(x - pet.x) / 1200);
+    y = Math.max(HEAD, y);
+    const dy = y - pet.y, vLand = 160;               // px/s, still falling at the target
+    const T = Math.max(0.55 + Math.min(0.5, Math.abs(x - pet.x) / 1200), (vLand + Math.sqrt(vLand * vLand - 2 * G * Math.min(0, dy))) / G);
     pet.vx = (x - pet.x) / T;
-    pet.vy = (y - pet.y - 0.5 * G * T * T) / T;
+    pet.vy = dy / T - 0.5 * G * T;
     pet.ground = false;
+    pet.on = null;
+    pet.target = null;          // a walk in progress would carry on after landing (off the porch)
     pet.dir = Math.sign(pet.vx) || pet.dir;
     squash(0.8, 1.2);
     wakeLoop();
   }
+  // Jump home (feed, call, the nest dragged up). If home moved during the flight, Mochi hops again on
+  // landing, up to twice.
+  let homing = 0;
+  function goHome() { const h = homeSpot(); jumpTo(h.x, h.y); homing = 3; }
   function squash(sx, sy) {
     body.style.transform = `scale(${sx},${sy})`;
     ctx.after(140, () => { body.style.transform = ''; });
@@ -88,7 +126,7 @@ export function mount(ctx) {
     const surf = surfaceOf(pet.y);
     if (r < 0.35 && platforms.length) {
       // jump to another widget (or the floor)
-      const opts = platforms.filter((p) => p !== surf && p.y > 60);
+      const opts = platforms.filter((p) => p !== surf && !p.porch);
       const p = opts[(Math.random() * opts.length) | 0];
       if (p && Math.abs(p.x + p.w / 2 - pet.x) < 900) return jumpTo(p.x + 20 + Math.random() * (p.w - 40), p.y);
     }
@@ -110,19 +148,23 @@ export function mount(ctx) {
   function step(dt) {
     if (!pet.dragged) {
       if (!pet.ground) {
-        pet.vy += G * dt;
         const prevY = pet.y;
         pet.x += pet.vx * dt;
-        pet.y += pet.vy * dt;
+        pet.y += pet.vy * dt + 0.5 * G * dt * dt;   // exact under constant gravity, so jumpTo()'s aim holds (WS-3)
+        pet.vy += G * dt;
+        if (pet.y < HEAD) { pet.y = HEAD; pet.vy = Math.max(0, pet.vy); }   // bonk: the head stays on screen
         const s = support(pet.x, prevY);
         if (pet.vy > 0 && pet.y >= s) {
-          pet.y = s; pet.vy = 0; pet.vx = 0; pet.ground = true;
+          pet.y = s; pet.vy = 0; pet.vx = 0; pet.ground = true; pet.on = onAt(s);
           squash(1.25, 0.75);
+          if (homing && (atHome() || --homing === 0)) homing = 0;
+          else if (homing) { const h = homeSpot(); jumpTo(h.x, h.y); }   // home moved meanwhile: hop again
+          if (food) eat();
         }
       } else {
-        const s = support(pet.x, pet.y);
-        if (s > pet.y + 2) pet.ground = false;             // the platform moved away
-        else pet.y = s;                                     // follow a platform being dragged
+        const s = groundY();
+        if (s > pet.y + 2 && !standing()) { pet.ground = false; pet.on = null; }   // the platform moved away
+        else { pet.y = s; if (!standing()) pet.on = onAt(s); }                     // follow a platform being dragged
         if (pet.target != null) {
           const d = pet.target - pet.x;
           pet.dir = Math.sign(d) || pet.dir;
@@ -147,7 +189,7 @@ export function mount(ctx) {
     if (!settled()) return;
     if ((pet.next -= 0.25) <= 0) { decide(); wakeLoop(); }
     if ((blinkT -= 0.25) < 0 && !pet.sleeping) { el.classList.add('blink'); ctx.after(130, () => el.classList.remove('blink')); blinkT = 2 + Math.random() * 4; }
-    if (support(pet.x, pet.y) !== pet.y) wakeLoop(); // a platform moved or vanished
+    if (groundY() !== pet.y) wakeLoop();             // a platform moved or vanished
   });
 
   // ---------- interaction: click = pet, drag = carry, double click = jump
@@ -160,7 +202,7 @@ export function mount(ctx) {
   el.addEventListener('pointermove', (e) => {
     if (!down) return;
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) down.moved = pet.dragged = true;
-    if (pet.dragged) { pet.x = e.clientX; pet.y = e.clientY + 25; pet.ground = false; pet.vx = pet.vy = 0; pet.target = null; wake(); }
+    if (pet.dragged) { homing = 0; pet.on = null; pet.x = e.clientX; pet.y = Math.max(HEAD, e.clientY + 25); pet.ground = false; pet.vx = pet.vy = 0; pet.target = null; wake(); }
   });
   el.addEventListener('pointerup', () => {
     if (down && !down.moved) {
@@ -174,7 +216,12 @@ export function mount(ctx) {
     pet.dragged = false;
     down = null;
   });
-  el.addEventListener('dblclick', () => { if (pet.ground) { pet.vy = -620; pet.ground = false; wakeLoop(); } });
+  el.addEventListener('dblclick', () => {
+    if (!pet.ground) return;
+    pet.vy = -Math.min(620, Math.sqrt(2 * G * Math.max(0, pet.y - HEAD)));   // peak stays inside the window
+    pet.ground = false; pet.on = null;
+    wakeLoop();
+  });
 
   function wake() {
     if (!pet.sleeping) return;
@@ -184,14 +231,22 @@ export function mount(ctx) {
   }
 
   // ---------- care buttons
-  const nest = () => ctx.frame.getRect();
+  // Food waits at home for a few seconds; Mochi eats it only when it actually lands there (WS-3).
+  let food = null;
+  const atHome = () => { const h = homeSpot(); return pet.ground && Math.abs(pet.y - h.y) < 3 && Math.abs(pet.x - h.x) < 70; };
+  function eat() {
+    if (!atHome()) return;
+    food?.(); food = null;
+    st.food = clamp(st.food + 25); save(); renderNest(); ctx.say('nom nom', { anchor: el, duration: 1400 });
+  }
   const actions = {
     feed() {
       wake();
-      const n = nest();
-      ctx.particles.burst({ emoji: '🍎', x: n.x + n.w / 2, y: n.y, count: 3, speed: 200, gravity: 800, life: 1, spread: 60, angle: -90 });
-      jumpTo(n.x + n.w / 2, n.y);
-      ctx.after(900, () => { st.food = clamp(st.food + 25); save(); renderNest(); ctx.say('nom nom', { anchor: el, duration: 1400 }); });
+      const h = homeSpot();
+      ctx.particles.burst({ emoji: '🍎', x: h.x, y: h.y, count: 3, speed: 200, gravity: 800, life: 1, spread: 60, angle: -90 });
+      food?.();
+      food = ctx.after(6000, () => { food = null; });
+      goHome();
     },
     play() {
       wake();
@@ -200,7 +255,7 @@ export function mount(ctx) {
       ctx.after(700, () => ctx.particles.burst({ preset: 'stars', x: pet.x, y: pet.y - 30 }));
       save(); renderNest();
     },
-    call() { wake(); const n = nest(); jumpTo(n.x + n.w / 2, n.y); },
+    call() { wake(); goHome(); },
   };
   for (const b of ctx.root.querySelectorAll('[data-a]')) b.onclick = () => actions[b.dataset.a]();
   ctx.menu.add({ icon: '🏠', label: `Call ${ctx.settings.name} home`, action: actions.call });

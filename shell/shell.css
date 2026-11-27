@@ -232,4 +232,6 @@ body.ws-edit .ws-resize { opacity: 1; z-index: 6; }
 }
 .ws-bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 12px; height: 12px; margin-left: -6px; background: inherit; transform: rotate(45deg); border-radius: 0 0 3px 0; }
 .ws-bubble.out { opacity: 0; }
+.ws-bubble.below { transform: translate(-50%, 0); transform-origin: 50% 0; animation: none; }
+.ws-bubble.below::after { bottom: auto; top: -6px; transform: rotate(225deg); }
 @keyframes ws-bubble-in { from { opacity: 0; transform: translate(-50%, -100%) scale(.6); } }

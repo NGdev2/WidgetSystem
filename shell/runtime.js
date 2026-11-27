@@ -742,15 +742,18 @@ function say(inst, text, opts = {}) {
   let alive = true, full = String(text), shown = opts.typing ? 0 : full.length;
   const place = () => {
     if (!alive) return;
-    let x, y;
-    if (anchor instanceof Element) { const r = anchor.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; }
-    else if (anchor && 'x' in anchor) { x = anchor.x; y = anchor.y; }
-    else { const r = inst.el.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; }
+    let x, y, under;
+    if (anchor instanceof Element) { const r = anchor.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; under = r.bottom + 10; }
+    else if (anchor && 'x' in anchor) { x = anchor.x; y = anchor.y; under = y + 20; }
+    else { const r = inst.el.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; under = r.bottom + 10; }
     const bw = el.offsetWidth / 2 + 6;
+    // No room above the speaker (top edge): hang below it rather than over it (WS-2).
+    const below = y < el.offsetHeight + 6;
     const left = Math.round(clamp(x, bw, innerWidth - bw)) + 'px';
-    const top = Math.round(Math.max(el.offsetHeight + 6, y)) + 'px';
+    const top = Math.round(below ? Math.min(under, innerHeight - el.offsetHeight - 6) : y) + 'px';
     if (el.style.left !== left) el.style.left = left; // unchanged writes still cost a repaint
     if (el.style.top !== top) el.style.top = top;
+    if (el.classList.contains('below') !== below) el.classList.toggle('below', below);
     if (opts.typing && shown < full.length) { shown += 0.6; el.textContent = full.slice(0, Math.ceil(shown)); }
     requestAnimationFrame(place);
   };
