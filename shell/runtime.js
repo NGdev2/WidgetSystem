@@ -117,12 +117,20 @@ const ICONS = {
 };
 
 // ---------------------------------------------------------------- Instance
+// An instance whose widget isn't available (a broken manifest, an unmounted dev folder) keeps its
+// place, size, settings and storage as a placeholder frame, and comes back when the widget does (WS-5).
+const missingManifest = (id) => ({
+  id, name: id, missing: true, icon: '🧩', entry: null, styles: [], variants: [], settings: [], permissions: [],
+  expandable: false, multiInstance: false, _version: '0', _builtin: false, size: { minW: 60, minH: 40, resizable: false },
+  frame: { look: 'glass', showTitle: false, border: true, shadow: true, radius: 18, padding: 14, overflow: 'hidden', controls: true },
+});
+
 let mountCounter = 0;
 class Instance {
   constructor(cfg) {
     this.cfg = cfg;
     this.id = cfg.id;
-    this.manifest = S.widgets.get(cfg.widget);
+    this.manifest = S.widgets.get(cfg.widget) || missingManifest(cfg.widget);
     this.listeners = new Map();
     this.disposers = [];
     this.menuItems = [];
@@ -279,6 +287,7 @@ class Instance {
     const ro = new ResizeObserver(([e]) => this.emit('resize', { w: e.contentRect.width, h: e.contentRect.height }));
     ro.observe(content);
     this.disposers.push(() => ro.disconnect());
+    if (m.missing) { this.showMissing(); return; }
 
     try {
       await Promise.all([...links.map((l) => l.loaded), loadStore('i-' + this.id), loadStore('w-' + m.id)]);
@@ -315,8 +324,21 @@ class Instance {
   async remount() {
     this.unmount();
     this.manifest = S.widgets.get(this.cfg.widget) || this.manifest;
+    this.el.querySelector('.ws-edit-name').textContent = this.displayName;   // a placeholder came back (WS-5)
     this.applyStyle();
     await this.mount();
+  }
+
+  showMissing() {
+    const box = document.createElement('div');
+    box.style.cssText = 'height:100%;display:flex;flex-direction:column;justify-content:center;gap:6px;text-align:center;font-size:12px;color:var(--ws-fg-muted)';
+    const b = document.createElement('b');
+    b.style.cssText = 'color:var(--ws-fg-strong);font-size:13px';
+    b.textContent = `“${this.cfg.widget}” isn't available`;
+    const p = document.createElement('span');
+    p.textContent = 'Its place and settings are kept. It comes back when the widget is found again.';
+    box.append(b, p);
+    this.root.replaceChildren(box);
   }
 
   showError(e) {
@@ -1013,6 +1035,7 @@ function onEvent(type, data) {
       break;
     case 'widgets':
       S.widgets = new Map(data.map((w) => [w.id, w]));
+      for (const i of S.instances.values()) if (i.manifest.missing && S.widgets.has(i.cfg.widget)) i.remount();
       refreshNavigator();
       break;
     case 'widget-removed': // uninstalled through the Navigator: close its instances
@@ -1061,7 +1084,7 @@ async function boot() {
     for (const d of defaultLayout()) await addInstance(d.widget, { x: d.x, y: d.y });
   } else {
     for (const cfg of cfgs) {
-      if (!S.widgets.has(cfg.widget)) { log('warn', `widget ${cfg.widget} not found; instance ${cfg.id} skipped`); continue; }
+      if (!S.widgets.has(cfg.widget)) log('warn', `widget ${cfg.widget} not found; instance ${cfg.id} kept as a placeholder`);
       const inst = new Instance({ ...cfg, expanded: false });
       S.instances.set(cfg.id, inst);
     }
