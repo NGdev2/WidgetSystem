@@ -361,11 +361,29 @@ class Instance {
     const s = this.size;
     this.cfg.w = Math.round(clamp(w, s.minW || 60, s.maxW || innerWidth));
     this.cfg.h = Math.round(clamp(h, s.minH || 40, s.maxH || innerHeight));
+    const moved = this.fitOnScreen('full');
     this.applyRect();
+    if (moved) this.emit('move', { x: this.cfg.x, y: this.cfg.y });
     saveLayout();
   }
 
+  // Keeps the frame reachable. 'full' (after a resize, WS-7): the whole frame on screen when it fits.
+  // 'soft' (screen or monitor change, WS-6): at least a 40 px strip and the title row on screen, the limits a
+  // drag has. cfg.home keeps where the user put it, so the frame goes back once it fits again (7D → PLAN, the
+  // bigger monitor returns); cfg.fit remembers which rule moved it.
+  fitOnScreen(mode = this.cfg.fit || 'soft') {
+    const home = this.cfg.home || { x: this.cfg.x, y: this.cfg.y };
+    const { w, h } = this.cfg;
+    const x = Math.round(mode === 'full' ? clamp(home.x, 0, Math.max(0, innerWidth - w)) : clamp(home.x, 40 - w, innerWidth - 40));
+    const y = Math.round(mode === 'full' ? clamp(home.y, 0, Math.max(0, innerHeight - h)) : clamp(home.y, 0, innerHeight - 30));
+    if (x !== home.x || y !== home.y) { this.cfg.home = home; this.cfg.fit = mode; } else { delete this.cfg.home; delete this.cfg.fit; }
+    const moved = x !== this.cfg.x || y !== this.cfg.y;
+    this.cfg.x = x; this.cfg.y = y;
+    return moved;
+  }
+
   moveTo(x, y) {
+    delete this.cfg.home; delete this.cfg.fit;   // placed on purpose: this is home now
     this.cfg.x = Math.round(clamp(x, -this.cfg.w + 40, innerWidth - 40));
     this.cfg.y = Math.round(clamp(y, 0, innerHeight - 30));
     this.applyRect();
@@ -473,6 +491,7 @@ class Instance {
       this.el.removeEventListener('pointerup', up);
       this.el.removeEventListener('pointercancel', up);
       this.el.classList.remove('ws-dragging');
+      delete this.cfg.home; delete this.cfg.fit;   // the user placed or sized it: this is home now
       if (!onResize) this.emit('move', { x: this.cfg.x, y: this.cfg.y });
       saveLayout();
     };
