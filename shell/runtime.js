@@ -307,8 +307,9 @@ class Instance {
     if (!this.mounted) return;
     this.mounted = false;
     try { this.unmountFn?.(this.ctx); } catch (e) { reportError(this, e); }
-    for (const d of this.disposers.reverse()) { try { d(); } catch (e) { reportError(this, e); } }
+    const disposers = this.disposers;   // swapped out first: tracked cleanups remove themselves from the live list
     this.disposers = [];
+    for (const d of disposers.reverse()) { try { d(); } catch (e) { reportError(this, e); } }
     for (const o of Object.values(this.overlayHosts)) o.host.remove();
     this.overlayHosts = {};
     this.actors.clear();
@@ -485,7 +486,10 @@ class Instance {
 // ---------------------------------------------------------------- ctx (the widget API)
 function makeCtx(inst) {
   const m = inst.manifest;
-  const track = (fn) => { inst.disposers.push(fn); return fn; };
+  // Cleanup of a live timer or loop. Stopping it (or a ctx.after firing) removes the entry, so the list stays
+  // as long as what is actually running, not one entry per timer ever started (WS-22).
+  const untrack = (entry) => { const k = inst.disposers.indexOf(entry); if (k >= 0) inst.disposers.splice(k, 1); };
+  const track = (stop) => { const entry = () => { untrack(entry); stop(); }; inst.disposers.push(entry); return entry; };
   const on = (name, fn) => {
     if (!inst.listeners.has(name)) inst.listeners.set(name, new Set());
     inst.listeners.get(name).add(fn);
@@ -604,7 +608,11 @@ function makeCtx(inst) {
       capture(list) { for (const k of list) inst.captured.add(k); return () => { for (const k of list) inst.captured.delete(k); }; },
     },
     every: (ms, fn) => { const t = setInterval(fn, ms); return track(() => clearInterval(t)); },
-    after: (ms, fn) => { const t = setTimeout(fn, ms); return track(() => clearTimeout(t)); },
+    after: (ms, fn) => {
+      const t = setTimeout(() => { untrack(cancel); fn(); }, ms);
+      const cancel = track(() => clearTimeout(t));
+      return cancel;
+    },
     raf(fn, { fps = 60 } = {}) {
       // Every changed frame recomposites the whole full-screen layer, so let widgets cap it.
       let id, last = performance.now(), alive = true;
