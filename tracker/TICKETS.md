@@ -57,6 +57,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 | WS-17 | Low | docs | Docs vs reality |
 | WS-18 | Low | polish | Small UX gaps |
 | WS-28 | Low | shell | Click band of ~35 px around a moving creature (round 3) |
+| WS-29 | Medium | host | Idle time, focused-window rect, above-apps creature window (for DS-24 break reminders) |
 | WS-27 | Low | shell | No fade-in when showing hidden widgets (round 3) |
 | WS-26 | Low | Mochi | Drops off its porch when following fsck / when the nest moves down (round 2) |
 | WS-20 | Low | fsck | Docked mascot covers the neighbouring widget |
@@ -2270,6 +2271,33 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 - **History:**
   - 2026-11-28 · QA · Open · filed from the WS-19 round-3 re-test
   - 2026-11-28 · Dev · Open · not started; plan noted
+
+## WS-29 · Host services for break reminders: idle time, focused window, drawing above apps
+- **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM), for DS-24
+- **Need:** DS-24 (Orange climbs onto the focused app after ~90 min and asks for a break) needs three things the
+  host doesn't offer yet:
+  1. **Idle time** (`ctx.host.idle()` → seconds since the last input, plus an `idle`/`active`/`locked` event).
+     On GNOME, Mutter's `org.gnome.Mutter.IdleMonitor` (`GetIdletime`) on the session bus, and
+     `org.gnome.ScreenSaver` `ActiveChanged` for lock. Read-only, no permission needed beyond being a widget.
+  2. **The focused window's rectangle** (`ctx.desktop.focusedWindow()` → `{x, y, w, h, title?, fullscreen}` or
+     null). Hard on Wayland: native Wayland apps' positions aren't visible to other clients. Options to evaluate:
+     - X11 / XWayland apps: `_NET_ACTIVE_WINDOW` + geometry via Xlib (works for XWayland windows only);
+     - a tiny optional GNOME Shell extension exposing the focused window's frame rect over D-Bus (works for all
+       apps; needs the user to enable it);
+     - fallback: null, and widgets degrade (DS-24 shows the reminder on the widget layer instead).
+     Privacy: return the rect and fullscreen flag; the title only if needed (default off).
+  3. **Drawing above app windows** for a short scene: a small, separate, transparent, always-on-top,
+     click-through-except-the-creature host window (the same idea as WS-23's "separate creature window", which
+     also cuts the per-paint floor). It must never take focus and must disappear when the scene ends.
+- **Acceptance:**
+  - `ctx.host.idle()` returns sensible values; the events fire on idle, activity and lock/unlock.
+  - `ctx.desktop.focusedWindow()` returns the right rect for an XWayland app, and for native apps either through
+    the optional extension or null, documented.
+  - A test overlay can be shown above a focused app's title bar for 30 s without taking keyboard focus, without
+    blocking clicks outside the creature, and it goes away cleanly; 0 cost when not shown.
+  - WIDGET_API documents all three, including the Wayland limits and the privacy choices.
+- **History:**
+  - 2026-11-28 · PM · Open · filed for DS-24 (break reminders)
 
 ## Performance notes, round 1 (2026-11-25)
 
