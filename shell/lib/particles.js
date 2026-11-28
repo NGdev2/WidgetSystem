@@ -1,4 +1,6 @@
-// One full-window canvas shared by every widget. Runs only while particles are alive.
+// One full-window canvas shared by every widget. Runs only while particles are alive, at about 40 fps
+// (a timer, then one animation frame): a full-window canvas redrawn at every vsync is expensive.
+const STEP = 25;
 const PRESETS = {
   confetti: { count: 70, colors: ['#ff5d8f', '#ffd166', '#06d6a0', '#4cc9f0', '#b388ff'], shapes: ['rect', 'circle'],
     speed: 520, gravity: 900, life: 1.8, size: 7, spread: 70, angle: -90, spin: true },
@@ -30,6 +32,7 @@ export class Particles {
   }
 
   burst(opts = {}) {
+    if (document.body.classList.contains('ws-hidden')) return;   // "Hide widgets": nothing to see
     const o = { ...PRESETS.sparkles, ...(PRESETS[opts.preset] || {}), ...opts };
     for (let i = 0; i < o.count; i++) {
       const a = ((o.angle + (Math.random() - 0.5) * o.spread) * Math.PI) / 180;
@@ -76,8 +79,11 @@ export class Particles {
       c.restore();
     }
     c.globalAlpha = 1;
-    if (this.items.length) requestAnimationFrame((t2) => this.frame(t2));
-    else { this.running = false; c.clearRect(0, 0, innerWidth, innerHeight); }
+    if (this.items.length) {
+      const wait = t + STEP - performance.now() - 2;
+      if (wait > 1) setTimeout(() => requestAnimationFrame((t2) => this.frame(t2)), wait);
+      else requestAnimationFrame((t2) => this.frame(t2));
+    } else { this.running = false; c.clearRect(0, 0, innerWidth, innerHeight); }
   }
 }
 

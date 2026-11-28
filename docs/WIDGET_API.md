@@ -173,7 +173,7 @@ elements inside a handle stay clickable), or freely in edit mode.
 ### Timers (auto-cancelled on unmount)
 - `ctx.every(ms, fn)` returns a stop function
 - `ctx.after(ms, fn)` returns a cancel function
-- `ctx.raf(fn(dt, t), {fps})` starts an animation loop with `dt` in seconds and returns a stop function. `fps` caps the rate (default 60). It pauses automatically while widgets are hidden
+- `ctx.raf(fn(dt, t), {fps})` starts an animation loop with `dt` in seconds and returns a stop function. `fps` caps the rate (default 60): between frames the loop sleeps on a timer, so a 30 fps loop wakes the page 30 times a second. While widgets are hidden the loop is parked (no frames, no callbacks) and resumes when they're shown
 
 ### Theme
 WidgetSystem ships theme packs in `themes/<id>/`: **Night Cron** (`night-cron`, the default: dark

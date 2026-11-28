@@ -53,6 +53,10 @@ body.ws-browser { background: #3b4252 var(--ws-wallpaper, none) center / cover n
 #ws-ui { z-index: 10; }
 #ws-ui > * { pointer-events: auto; }
 body.ws-hidden :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
+/* After the fade the hidden layers leave rendering (display: none), so widgets' DOM writes while hidden cost no
+   paints (WS-4). content-visibility: hidden wasn't enough: some writes still painted. While asleep, the runtime
+   keeps frames from seeing a 0×0 resize, and ctx.desktop.actors() reports the rects from before. */
+body.ws-asleep :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { display: none; }
 #ws-rims svg { position: absolute; inset: 0; overflow: visible; }
 .ws-rim-outer { fill: none; stroke: var(--ws-rim, rgba(245, 247, 250, .95)); stroke-width: 3; stroke-linejoin: round; }
 .ws-rim-inner { fill: none; stroke: var(--ws-rim-inner, rgba(0, 0, 0, .3)); stroke-width: 1; stroke-linejoin: round; }

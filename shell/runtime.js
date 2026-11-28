@@ -284,7 +284,14 @@ class Instance {
     this.mounted = true;
     this.mountSeq = Date.now() * 1000 + (mountCounter = (mountCounter + 1) % 1000);   // WS-1: grows across reloads too
 
-    const ro = new ResizeObserver(([e]) => this.emit('resize', { w: e.contentRect.width, h: e.contentRect.height }));
+    // Not while the frames are out of rendering (hidden: 0×0), and not the same size again on show (WS-4).
+    let seen = '';
+    const ro = new ResizeObserver(([e]) => {
+      const { width: w, height: h } = e.contentRect, key = `${w}x${h}`;
+      if (document.body.classList.contains('ws-asleep') || key === seen) return;
+      seen = key;
+      this.emit('resize', { w, h });
+    });
     ro.observe(content);
     this.disposers.push(() => ro.disconnect());
     if (m.missing) { this.showMissing(); return; }
@@ -502,6 +509,41 @@ class Instance {
   }
 }
 
+// ---------------------------------------------------------------- animation loops (ctx.raf)
+// Every changed frame recomposites the whole full-screen layer, so widgets cap their frame rate.
+// Between frames a loop sleeps on a timer and asks for an animation frame only when the next one is
+// due: a 40 fps loop wakes the page 40 times a second, not at every vsync (WS-19). While widgets are
+// hidden every loop is parked (no timer, no frame request) until they are shown again (WS-4).
+const loops = new Set();
+function animLoop(fn, fps, onError, inst = null) {
+  const step = 1000 / Math.max(1, fps);
+  const L = { id: 0, timer: 0, last: performance.now(), due: 0 };
+  L.due = L.last;
+  const tick = (t) => {
+    L.id = 0;
+    if (!loops.has(L) || S.hidden) return;
+    if (t < L.due - 4) { schedule(); return; }          // an early frame: wait for the due one
+    L.due = Math.max(L.due + step, t + step / 2);        // keeps the average rate, no burst after a stall
+    const dt = Math.min(0.1, (t - L.last) / 1000);
+    L.last = t;
+    try { fn(dt, t); } catch (e) { stop(); onError(e); return; }
+    for (const b of liveBubbles) if (b.inst === inst) b.place();   // this widget's bubbles follow it in the same frame
+    schedule();
+  };
+  const schedule = () => {
+    if (!loops.has(L) || S.hidden || L.id || L.timer) return;
+    const wait = L.due - performance.now() - 2;
+    if (wait > 1) L.timer = setTimeout(() => { L.timer = 0; L.id = requestAnimationFrame(tick); }, wait);
+    else L.id = requestAnimationFrame(tick);
+  };
+  L.park = () => { clearTimeout(L.timer); cancelAnimationFrame(L.id); L.timer = L.id = 0; };
+  L.resume = () => { L.last = L.due = performance.now(); schedule(); };
+  const stop = () => { loops.delete(L); L.park(); };
+  loops.add(L);
+  schedule();
+  return stop;
+}
+
 // ---------------------------------------------------------------- ctx (the widget API)
 function makeCtx(inst) {
   const m = inst.manifest;
@@ -633,19 +675,7 @@ function makeCtx(inst) {
       return cancel;
     },
     raf(fn, { fps = 60 } = {}) {
-      // Every changed frame recomposites the whole full-screen layer, so let widgets cap it.
-      let id, last = performance.now(), alive = true;
-      const minStep = 1000 / fps - 2;
-      const loop = (t) => {
-        if (!alive) return;
-        if (t - last < minStep) { id = requestAnimationFrame(loop); return; }
-        const dt = Math.min(0.1, (t - last) / 1000);
-        last = t;
-        if (!S.hidden) { try { fn(dt, t); } catch (e) { reportError(inst, e); alive = false; return; } }
-        id = requestAnimationFrame(loop);
-      };
-      id = requestAnimationFrame(loop);
-      return track(() => { alive = false; cancelAnimationFrame(id); });
+      return track(animLoop(fn, fps, (e) => reportError(inst, e), inst));
     },
     get theme() { return { ...S.theme }; },
     ui: { micro },
@@ -725,9 +755,13 @@ function actorsList() {
   for (const i of S.instances.values()) {
     for (const el of i.actors) {
       if (!el.isConnected) continue;
-      const r = el.getBoundingClientRect();
+      // While hidden the layers are out of rendering (no layout): report where the actor was (WS-4).
+      if (!document.body.classList.contains('ws-asleep')) {
+        const r = el.getBoundingClientRect();
+        el.wsRect = { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+      }
       out.push({ id: el.dataset.actor, instance: i.id, widget: i.manifest.id, ...el.actor, layer: el.dataset.layer,
-        rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) } });
+        rect: el.wsRect || { x: 0, y: 0, w: 0, h: 0 } });
     }
   }
   return out;
@@ -754,6 +788,7 @@ for (const type of ['keydown', 'keyup']) {
 }
 
 // ---------------------------------------------------------------- speech bubbles
+const liveBubbles = new Set();   // {place} of every open bubble
 function say(inst, text, opts = {}) {
   // Up to 3 bubbles per widget at once, one per channel (e.g. the stickman and an app talking).
   const channel = String(opts.channel || 'main');
@@ -766,9 +801,15 @@ function say(inst, text, opts = {}) {
   const el = document.createElement('div');
   el.className = 'ws-bubble';
   (layer === 'back' ? bubbleBack : bubbleLayer).append(el);
-  let alive = true, full = String(text), shown = opts.typing ? 0 : full.length;
+  let alive = true, full = String(text), shown = opts.typing ? 0 : full.length, typeStart = performance.now(), timer = 0;
+  // Follows its anchor in the same frame as the speaker's ctx.raf loop (animLoop calls place), plus a
+  // light timer for typing and for anchors that move without a loop (a dragged frame). Never per vsync.
   const place = () => {
-    if (!alive) return;
+    if (!alive || S.hidden) return;
+    if (shown < full.length) {          // typing: about 40 characters a second
+      const n = Math.min(full.length, Math.ceil((performance.now() - typeStart) * 0.04));
+      if (n !== shown) { shown = n; el.textContent = full.slice(0, n); }
+    }
     let x, y, under;
     if (anchor instanceof Element) { const r = anchor.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; under = r.bottom + 10; }
     else if (anchor && 'x' in anchor) { x = anchor.x; y = anchor.y; under = y + 20; }
@@ -781,16 +822,19 @@ function say(inst, text, opts = {}) {
     if (el.style.left !== left) el.style.left = left; // unchanged writes still cost a repaint
     if (el.style.top !== top) el.style.top = top;
     if (el.classList.contains('below') !== below) el.classList.toggle('below', below);
-    if (opts.typing && shown < full.length) { shown += 0.6; el.textContent = full.slice(0, Math.ceil(shown)); }
-    requestAnimationFrame(place);
   };
+  const pump = () => { place(); timer = setTimeout(pump, S.hidden ? 500 : shown < full.length ? 33 : 100); };
   el.textContent = opts.typing ? '' : full;
-  place();
+  pump();
+  const follower = { place, inst };
+  liveBubbles.add(follower);
   const handle = {
-    update(t) { full = String(t); shown = opts.typing ? 0 : full.length; el.textContent = full.slice(0, shown); },
+    update(t) { full = String(t); shown = opts.typing ? 0 : full.length; typeStart = performance.now(); el.textContent = full.slice(0, shown); },
     close() {
       if (!alive) return;
       alive = false;
+      clearTimeout(timer);
+      liveBubbles.delete(follower);
       el.classList.add('out');
       setTimeout(() => el.remove(), 260);
       if (inst.bubbles.get(channel) === handle) inst.bubbles.delete(channel);
@@ -872,8 +916,15 @@ function setEdit(on) {
   scheduleRegion();
 }
 
+let asleepTimer = 0;
 function toggleHidden() {
   S.hidden = !S.hidden;
+  for (const L of loops) S.hidden ? L.park() : L.resume();
+  // After the fade-out the hidden layers leave rendering (content-visibility, ws-asleep): any DOM write under
+  // `visibility: hidden` still costs a full-layer paint (a blink, a bubble, a stats refresh; WS-4, WS-23).
+  clearTimeout(asleepTimer);
+  if (S.hidden) asleepTimer = setTimeout(() => { actorsList(); document.body.classList.add('ws-asleep'); }, 300);
+  else document.body.classList.remove('ws-asleep');
   document.body.classList.toggle('ws-hidden', S.hidden);
   broadcast('visibility', { visible: !S.hidden });
   scheduleRegion();
