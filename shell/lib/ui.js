@@ -67,7 +67,12 @@ export function menu(x, y, items, opts = {}) {
     }, h('span', { class: 'ico' }, it.icon || ''), h('span', {}, it.label)));
   }
   openModal(el, opts);
-  const r = el.getBoundingClientRect();
+  const r = { width: el.offsetWidth, height: el.offsetHeight };   // layout size: the pop-in animation scales the box
+  if (opts.anchor) {   // a button: open above it (below if there's no room), on its side of the screen, never over it
+    const a = opts.anchor;
+    x = a.left + a.width / 2 > innerWidth / 2 ? a.right - r.width : a.left;
+    y = a.top - r.height - 8 >= 6 ? a.top - r.height - 8 : a.bottom + 8;
+  }
   el.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 6)) + 'px';
   el.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + 'px';
   return el;

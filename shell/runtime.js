@@ -835,8 +835,7 @@ function frameMenu(inst, x, y) {
 }
 
 function launcherMenu(e, el) {
-  const r = el.getBoundingClientRect();
-  ui.menu(r.left - 200, r.top - 170, [
+  ui.menu(0, 0, [
     { icon: '＋', label: 'Add widget…', action: openGallery },
     { icon: '⬢', label: 'Navigator…', action: showNavigator },
     { icon: '✎', label: S.edit ? 'Finish editing' : 'Edit widgets', action: () => setEdit(!S.edit) },
@@ -850,7 +849,7 @@ function launcherMenu(e, el) {
       options: S.themes.map((t) => ({ label: t.name, value: t.id })) },
     { icon: '?', label: 'Help & shortcuts', action: () => { ui.helpDialog(); scheduleRegion(); } },
     { icon: '↻', label: 'Reload all', action: () => location.reload() },
-  ]);
+  ], { anchor: el.getBoundingClientRect() });
   scheduleRegion();
 }
 

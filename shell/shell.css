@@ -154,7 +154,8 @@ body.ws-edit .ws-resize { opacity: 1; z-index: 6; }
 .ws-btn2.primary { background: var(--ws-accent); color: #fff; border-color: transparent; }
 
 .ws-menu {
-  position: absolute; min-width: 210px; padding: 6px; border-radius: 12px; background: var(--ws-panel);
+  /* max-content: the width doesn't depend on where the menu lands, so it can be measured before placing (WS-12) */
+  position: absolute; min-width: 210px; width: max-content; max-width: min(340px, calc(100vw - 12px)); padding: 6px; border-radius: 12px; background: var(--ws-panel);
   backdrop-filter: blur(24px) saturate(1.5); box-shadow: var(--ws-shadow); border: 1px solid var(--ws-border);
   font-size: 13px; animation: ws-menu-in .14s ease-out; user-select: none;
 }
