@@ -56,6 +56,8 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 | WS-16 | Low | CyberTasks | Overdue badge hides the date |
 | WS-17 | Low | docs | Docs vs reality |
 | WS-18 | Low | polish | Small UX gaps |
+| WS-28 | Low | shell | Click band of ~35 px around a moving creature (round 3) |
+| WS-27 | Low | shell | No fade-in when showing hidden widgets (round 3) |
 | WS-26 | Low | Mochi | Drops off its porch when following fsck / when the nest moves down (round 2) |
 | WS-20 | Low | fsck | Docked mascot covers the neighbouring widget |
 | WS-21 | Medium | host | `open` accepts any path (may launch .desktop/scripts) |
@@ -478,7 +480,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-27 · QA · Accepted · placeholder keeps rect/settings/storage across a restart; widget revives ~1 s after the fix
 
 ## WS-6 · Widgets saved outside the current screen stay unreachable (monitor/resolution change; primary monitor only)
-- **Type:** Bug · **Severity:** Medium · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Medium · **Status:** Ready for QA · **Reporter:** QA
 - **Observation:** positions are clamped only while dragging (`moveTo`/`startDrag`). Nothing clamps at boot, on the
   `host` event or on window `resize`. The host only covers the primary monitor (`_place` → `get_primary_monitor()`),
   and `monitors-changed` re-places the window. So a layout saved on a wider or second screen leaves widgets
@@ -495,11 +497,88 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - At boot and on every `host`/resize event, frames are pulled back so at least their title area (≥ 40 px) is on
     screen. The saved position can be kept to restore when the bigger screen returns.
   - The README states the primary-monitor-only behaviour.
+- **Dev notes (2026-11-27, in progress: code in place, needs a live check):**
+  - **Fix (`shell/runtime.js`):** `fitAll()` runs at boot, on every `host` event and on window `resize`. It calls
+    `Instance.fitOnScreen()` (shared with WS-7) in 'soft' mode: at least a 40 px strip and the title row on screen (the
+    limits a drag has). The saved position stays in `cfg.home`, so the frame returns when the bigger screen does.
+    `cfg.fit` remembers whether a 'full' (WS-7) fit moved it.
+  - **README:** a short note under "Run": primary monitor only; off-screen widgets are pulled back and return later.
+  - **Next step:** QA's repro: with WidgetSystem stopped, set the clock's `x` to 2400 in `layout.json`, start, check the
+    clock is within reach and `cfg.home` = `{2400,…}`. Then simulate the screen growing back (the window `resize`
+    path), and check a 7D-shifted Week Plan doesn't jump back off screen after a restart.
+  - **Multi-monitor:** not built (ask first). Design proposal in the PM report.
+  - **Files:** `shell/runtime.js` (`fitAll()` above `freeSpot`; `host` event; `boot()` call + `resize` listener;
+    `fitOnScreen()` 'soft' mode), `README.md` (Run section note).
+- **Review notes on the shared fit code (2026-11-27; ticket still In Progress, status unchanged):**
+  - `fitAll()` (boot, `host` event, window `resize`) runs `fitOnScreen()` in the stored mode, or 'soft'.
+  - Live (isolated instance, port 47871): Mochi's nest saved at x = 2400 on the 1854 px layer came back at
+    x = 1814, with `home {2400, 798}` and `fit: 'soft'`.
+    - Only a 40 px strip of the 220 px nest is on screen. That's reachable by drag, but easy to miss.
+    - Mochi's home (the nest's centre, x ≈ 1924) stays off screen, and Mochi itself is clamped to the screen
+      edge.
+    - Consider bringing the whole frame on screen when it fits (like 'full') for the monitor-change case, while
+      keeping `home` for the return.
+  - Possible transient: `boot()` runs `fitAll()` before the GTK host's `host` event. If the window starts at a
+    temporary size, frames are pulled in and then returned once the real size arrives (`home` is kept). Worth
+    one look in QA's live check.
+  - `home`/`fit` persist through `saveLayout()`, as intended.
+- **Dev notes, review notes folded in (2026-11-28):**
+  - **Whole frame when it can't be reached:** `fitOnScreen()`'s screen-change mode is now 'screen' (replaces 'soft').
+    - A frame the user could still reach by dragging (a 40 px strip and its title row on screen) stays exactly where
+      it is, even when parked half off screen on purpose.
+    - A frame that can't be reached comes fully on screen (when it fits), so it and Mochi's nest are easy to find.
+    - `home` is kept for when the bigger screen returns. 'full' (WS-7) is unchanged and still wins when `cfg.fit` says
+      so.
+  - **Mochi's home off screen:** `boot()` now runs `fitAll()` before mounting the widgets. Mochi was mounting at its
+    nest's old off-screen position, got clamped to the screen edge and fell to the floor before the nest was moved.
+  - **Boot transient:** `fitAll()` does nothing while the window's size differs from the size the host reports
+    (`S.host.size`). The `resize` event that follows brings the real size and runs it.
+  - **Live check** (dev instance, layer 1854×1048; layout edited while stopped: clock and Mochi's nest at x = 2400,
+    a dev widget parked at x = −120 on purpose):
+    - after starting: clock `{1554, 600, home {2400,600}, fit 'screen'}`, nest `{1634, 24, home {2400,24}}` (fully on
+      screen), the parked widget untouched at −120. Mochi on its porch beside the nest `[1560,124–1616,174]`; before
+      the boot-order fix it was on the floor.
+    - simulated 2600 px screen (`innerWidth` + host size + `resize`): clock and nest back at x = 2400, `home` cleared.
+    - after a reload at 1854: pulled in again with `home` {2400,…}.
+    - Week Plan in 7D (WS-7 'full' fit at x = 914, `home` 1320) survives a restart unchanged, and PLAN still returns to
+      x = 1320.
+  - **Files:** `shell/runtime.js` (`fitOnScreen()` 'screen' mode; `fitAll()` size guard; `boot()` `fitAll()` before
+    mounting), `README.md` (Run section note, from the first pass).
+- **Review, round 4 (2026-11-28):**
+  - Code (`shell/runtime.js`): 'screen' keeps a frame whose saved spot is still drag-reachable and otherwise clamps
+    it fully on screen; `home`/`fit` are set only when the position differs and cleared when it's back; `moveTo()`
+    and a user resize clear them; `resize()` still uses 'full' (WS-7), and `fitAll()` uses the stored `cfg.fit`, so a
+    7D-fitted frame keeps 'full'. `fitAll()` runs before mounting, after mounting, on `host` and on `resize`.
+  - Live (isolated instance from the snapshot, port 47873, layer 1854×1048; layout edited while stopped):
+    - clock and Mochi's nest at x = 2400 → `{1554, 600, home {2400,600}, fit 'screen'}` and `{1634, 24, home
+      {2400,24}}`, fully on screen; Mochi on its porch beside the nest; sysmon parked at x = −120 untouched; a frame at
+      y = −50 → y = 0 with `home`; a 600 px frame with a WS-7 'full' home (x 1254, home 1320) unchanged.
+    - `layout.json` right after boot has the same `home`/`fit` values, so they persist.
+    - simulated 2600 px screen (`innerWidth` + `S.host.size` + `resize`): clock and nest back at 2400, the 'full'
+      frame back at 1320, `home`/`fit` cleared. After a reload at 1854 they're pulled in again with `home` {2400,…}.
+    - `S.host.size` equals the viewport from the first `state` call here, so the guard never blocked.
+  - Notes (non-blocking):
+    - **'full' is lost after a screen round trip.** Once the bigger screen restores a 'full'-fitted frame, `fit` is
+      cleared. Back on the small screen, 'screen' finds it reachable and leaves it: the 600 px frame stayed at
+      x = 1320, 66 px past the right edge. For a Week Plan in 7D that's WS-7's PLAN-off-the-edge case again, after
+      unplugging a monitor twice. It stays reachable by drag, so not blocking. Keeping `fit: 'full'` until the user
+      moves or resizes the frame would fix it.
+    - **When could `fitAll()` never run?** Only if `S.host.size` stays different from the viewport. Today that needs
+      either a WebView zoom (none is set) or a `host`/`resize` event that fires during `boot()`'s awaits:
+      `listen(onEvent)` and the `resize` listener are attached at the end of `boot()`, so such an event is lost,
+      `S.host` stays the stale `state` value, and every later `fitAll()` returns early until the next monitor
+      change. The early return also skips `applyRect()` (the `host` event used to always re-apply rects and glass
+      offsets). Attaching the `resize` listener before the awaits, or re-reading `state` once when the guard skips,
+      would close it.
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-27 · Dev · In Progress · pull-back at boot/host/resize in place; live check next
+  - 2026-11-27 · Reviewer · In Progress · review notes on the shared fit code (status unchanged): soft fit leaves a 40 px strip; Mochi's home can stay off screen
+  - 2026-11-28 · Dev · In Review · unreachable frames come fully on screen (home kept); fit before mount; boot size guard; live check done
+  - 2026-11-28 · Reviewer · Ready for QA · round 4: pull-in, home persistence, return on a bigger screen and 'full' frames verified live; notes: 'full' lost after a screen round trip, boot-race edge of the size guard
 
 ## WS-7 · Week Plan's 7D switch grows the widget off the right edge (PLAN button out of reach)
-- **Type:** Bug · **Severity:** Medium · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
 - **Observation:** 7D resizes the instance from 330 to 940 px at the same `x` (CyberTasks `src/week.js`,
   `ctx.frame.resize`). The host's `Instance.resize` clamps the size but never shifts the frame back on screen. A
   Week Plan in the right half of the screen (where `freeSpot()` puts new widgets) ends up with Fri–Sun, the header
@@ -511,11 +590,55 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - After any resize (`ctx.frame.resize`, 7D/PLAN, user resize), the frame is moved left/up as needed to stay
     fully on screen when it fits. This is best fixed in the host's `resize()` so every widget benefits.
   - Switching back to PLAN restores a sensible position.
+- **Dev notes (2026-11-27):**
+  - **Root cause:** `Instance.resize()` clamped the size but never moved the frame, so a widget that grows from the right
+    half of the screen ends up partly off it.
+  - **Fix (host, `shell/runtime.js`, so every widget benefits):** `resize()` calls `fitOnScreen('full')`. The whole
+    frame moves left/up as needed when it fits, and a `move` event goes out if it moved. `cfg.home` keeps where the user
+    put it, so a later smaller size goes back there (7D → PLAN). `moveTo()` and the end of a user drag/resize clear
+    `home`/`fit` ("this is home now"). `fitOnScreen()` is shared with WS-6, which adds the 'soft' mode. Nothing changed
+    in CyberTasks for this ticket.
+  - **Verified** (dev instance, port 47852, demo data):
+    - Week Plan moved to (1320, 250) on the 1854 px layer, then 7D: rect `{x:914, y:250, w:940, h:360}`, `home`
+      `{1320,250}`, PLAN button right edge at 1721 (on screen; it was at 2085).
+    - PLAN: back to `{x:1320, y:250, w:330, h:380}`, `home` cleared.
+  - **Files:** `shell/runtime.js`: `Instance.resize()` (calls `fitOnScreen('full')`), `Instance.fitOnScreen()` (shared
+    with WS-6), `moveTo()` (clears `home`/`fit`), `startDrag()` `up` (clears `home`/`fit`).
+- **Review (2026-11-27):**
+  - Code (`shell/runtime.js`):
+    - `Instance.resize()` → `fitOnScreen('full')`: the whole frame on screen when it fits, measured from
+      `cfg.home`, which is the user's position.
+    - If the frame had to move, `home` and `fit` are stored and a `move` event goes out. When the frame fits at
+      `home` again, both are deleted and it returns home.
+    - `moveTo()` and the end of a user drag or resize clear `home`/`fit`.
+    - A user's drag-resize doesn't call `resize()`, but its handle follows the pointer, so the right edge can't
+      pass the screen edge anyway.
+  - **Live (isolated instance, port 47871, a probe widget on the 1854 px layer):**
+    - `moveTo(1500, 250)` then `resize(700, 300)` → `{x: 1154, y: 250, w: 700}`, `home {1500, 250}`,
+      `fit: 'full'`, `move` events sent.
+    - `resize(260, 180)` → back at `{x: 1500, y: 250}`, `home`/`fit` cleared.
+    - Grown again and restarted: `layout.json` holds `home`/`fit`, and after the restart the frame is still at
+      x 1154 with `fit: 'full'`. A 7D-shifted Week Plan won't jump back off screen.
+  - Verdict: Ready for QA (CyberTasks itself unchanged; QA's Week Plan repro is the real check).
+- **QA, round 3 (2026-11-27):**
+  - Frozen snapshot of both working trees (WidgetSystem f12fe55 + diff, CyberTasks 6824218 + diff, taken 22:58).
+    Isolated instance on port 47881, CyberTasks registered from its snapshot worktree, crowded demo data.
+  - **Original repro on the 1854 px layer:** Week Plan at (1320, 250) 330×380, then 7D:
+    - rect `{x: 914, y: 250, w: 940, h: 360}`, DOM right edge 1854 (flush with the screen edge, not past it);
+    - `home {1320, 250}`, `fit: 'full'`;
+    - PLAN button right edge at 1721 (it was at 2085, off screen);
+    - one `move` event `{914, 250}`;
+    - all seven day columns and the header buttons visible (`ev/ws7-7d-crop.png`).
+  - **PLAN:** back to `{x: 1320, y: 250, w: 330, h: 380}`, `home`/`fit` cleared, a second `move` event `{1320, 250}`.
+  - Perf: no ongoing cost (a one-off move when the size changes).
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
+  - 2026-11-27 · Reviewer · Ready for QA · resize() fits the frame on screen and returns home when smaller; home/fit persist across restart; verified live
+  - 2026-11-27 · QA · Accepted · 7D from x 1320 → frame shifted to x 914 (right edge 1854), PLAN button on screen; PLAN returns to 1320 and clears home
 
 ## WS-8 · CyberTasks 7D: on a busy day the rows squash and their titles overlap
-- **Type:** Bug · **Severity:** Medium · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
 - **Observation:** in the Weekly Schedule, a day column with more entries than fit shrinks each row to 26 px.
   Titles that wrap to two lines need 34 px, so they spill over the next row. The column list does scroll
   (`.ct-col-list`, scrollHeight 304 > clientHeight 195), but the rows shrink instead of keeping their height, and
@@ -529,11 +652,69 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - Rows keep their natural height (no flex shrink), so titles never overlap.
   - The column scrolls, with a visible cue such as a fade or "+N more".
   - The compact overdue tag shows a readable "!".
+- **Dev notes (2026-11-27):**
+  - **Root cause:** the day column's rows are flex items in a fixed-height flex column, so they shrank (`min-height:
+    26px`) instead of the list scrolling. The compact tags (`!`, `↻`) inherited `overflow: hidden; text-overflow:
+    ellipsis`.
+  - **Fix (CyberTasks):**
+    - `style.css`: `.ct-col .ct-row { flex: none }` (rows keep their natural height; the list scrolls) and
+      `.ct-col .ct-tag { flex: none; overflow: visible }`. New `.ct-col-list.ct-fade` (bottom fade mask) and
+      `.ct-col-more` (a small "+N MORE" pill above the column's add button).
+    - `src/week.js`: per column, `update()` counts rows below the fold, sets the pill text and the fade, and runs on
+      render, on list scroll, on `resize` and on `visibility` (rows can't be measured while hidden, WS-4). Clicking the
+      pill scrolls down. `moreFns` holds one updater per column.
+  - **Verified** (QA's scenario: 11 demo jobs today, Week Plan → 7D at 940×360):
+    - Today's rows have their natural heights `[74, 26, 57, 40, 74, 57, …]` and `scrollHeight ≥ offsetHeight` for
+      every title: no overlap. The list scrolls (569 > 195 px), and "+7 MORE" with the fade shows.
+    - Compact overdue tag: "!" at scrollWidth 16 = clientWidth 16 (no ellipsis).
+  - **Files:** CyberTasks `style.css` (the `.ct-col .ct-row`, `.ct-col .ct-tag`, `.ct-col-list.ct-fade`, `.ct-col-more`
+    rules), `src/week.js` (`moreFns` + `resize`/`visibility` handlers before `setMode`; in `render()` the `more`
+    button, `update()` and the call loop).
+- **Review (2026-11-27, CyberTasks working tree vs its HEAD):**
+  - `style.css`:
+    - `.ct-col .ct-row { flex: none }`, so rows keep their natural height and the list (already `overflow-y:
+      auto`) scrolls;
+    - `.ct-col .ct-tag { flex: none; overflow: visible }`, so the compact "!"/"↻" can't ellipsize;
+    - the fade is a static `mask-image` on `.ct-col-list.ct-fade`;
+    - the `.ct-col-more` pill is absolutely placed inside `.ct-col` (which is `position: relative`), above
+      "+ ADD".
+  - `src/week.js`:
+    - `update()` counts rows whose midpoint is below the fold (`offsetTop` relative to the same offsetParent as
+      the list), writes the pill text only on change, and toggles the fade;
+    - it runs after render, on list scroll (passive), on `resize`, and on `visibility` (rows are 0×0 while
+      asleep, WS-4);
+    - `moreFns` is rebuilt every render, and the `ctx.on` listeners are cleaned on unmount;
+    - the pill scrolls the list by a page.
+    - In PLAN mode the columns aren't rendered (0 sizes), so the count is 0; switching to 7D resizes and
+      recounts.
+  - Not live-tested by me: seeding a crowded day needs CyberTasks' store, which isn't exposed through the
+    widget API. The Dev notes' measurements (natural heights, "+7 MORE", "!" 16 = 16) and QA's repro cover it.
+  - Verdict: Ready for QA.
+- **QA, round 3 (2026-11-27):**
+  - Frozen snapshot of both working trees (CyberTasks 6824218 + diff). Crowded demo data in the instance's isolated
+    storage: the promo demo DB plus 6 long one-off jobs today and one more overdue job, so today (Fri 27) has 16
+    entries. Week Plan → 7D at the default 940×360.
+  - **Today's column, Night Cron:**
+    - row heights `[40,40,40,74,26,40,40,26,57,57,40,40,57,57,40,40]` (natural, two- and three-line titles grow);
+    - 0 overlapping rows, 0 clipped titles (`scrollHeight ≤ clientHeight` for every title and row);
+    - the list scrolls (737 of 195 px);
+    - fade on, "+12 MORE" pill shown;
+    - compact overdue tags "!" at scrollWidth 16 = clientWidth 16, none cut off.
+  - **Glass:** the same result (natural heights up to 74 px, 0 overlaps, 0 clipped, 805 of 195 px, "+12 MORE", "!"
+    16 = 16). Side by side: `ev/ws8-both.png`.
+  - Scrolled to the end: the pill hides and the fade goes off. Each click on the pill scrolls the list by a page
+    (two clicks: scrollTop 0 → 175 → 350; the pill then reads "+4 MORE").
+  - Cosmetic, not blocking: the pill sits over the faded bottom part of the last visible row (by design of the fade),
+    so a few words of that row are under the pill.
+  - Perf: no ongoing cost; the count updates on render, scroll, resize and visibility only.
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
+  - 2026-11-27 · Reviewer · Ready for QA · rows keep their height, the column scrolls with a +N MORE pill and fade, compact tags unclipped; code review (no live data seeding)
+  - 2026-11-27 · QA · Accepted · busy day (16 entries) in 7D: natural row heights, 0 overlaps, 0 clipped, list scrolls with +N MORE pill and fade, compact ! whole; both themes
 
 ## WS-9 · fsck dock: the status line is invisible in Glass and cut off in Night Cron
-- **Type:** Bug · **Severity:** Medium · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
 - **Observation:** the dock is fixed at 220×150 (not resizable). In Glass, the bigger title bar, padding and the
   two-line footer squeeze the `.row.status` flex item, which has `overflow: hidden`, down to 1 px. The first and
   most important line ("fsck.service · active (running/sleeping)", plus its LED) disappears. In Night Cron it is
@@ -544,8 +725,52 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - In both themes the status line (LED + state) is fully readable at the dock's fixed size: shorter wording such as
     "● sleeping · next 23:38", `flex: none`, an ellipsis, or a slightly bigger dock.
   - The footer fits on one line.
+- **Dev notes (2026-11-27):**
+  - **Root cause:** the dock is a fixed 220×150 flex column. The status row could shrink (`overflow: hidden`) and was the
+    longest line ("fsck.service · active (sleeping)", already in the frame title). The footer wrapped to two lines.
+  - **Fix (`widgets/fsck`):**
+    - `main.js` `renderDock()`: the status reads just "active (sleeping)" / "active (running)" / "stopped (SIGSTOP)";
+      the LED class is written only when it changes.
+    - `style.css`: `.row { flex: none }` (rows never shrink), an ellipsis on `.st` as a safety net, and the footer is
+      one line (`nowrap` + ellipsis) and gives way first (`flex: 0 1 auto; min-height: 0`).
+    - Footer text shortened to "cosmetic · touches no files".
+  - **Verified** (dev instance): Night Cron `{statusH:13, text:"active (sleeping)", scrollW 110 = clientW 110, footer one
+    line 200/200}`; Glass `{statusH:12, scrollW 114 = clientW 114, footer 200/200}`. Snapshot checked in both themes:
+    LED and state fully readable, footer on one line.
+  - **Files:** `widgets/fsck/main.js` (dock `foot` text; `renderDock()` status and LED), `widgets/fsck/style.css`
+    (`.row`, `.row.status`, `.row.status .st`, `.foot`).
+- **Review (2026-11-27):**
+  - Code:
+    - the status is just the state (the frame title already says fsck.service), and the LED class is written
+      only on change;
+    - `.row { flex: none }`, an ellipsis on `.st`, and the footer `nowrap` + ellipsis + `flex: 0 1 auto` so it
+      gives way first;
+    - footer text shortened.
+  - **Live (isolated instance, port 47871):**
+    - Night Cron and Glass: `.st` "active (sleeping)" fits (`scrollWidth ≤ clientWidth`), and the footer
+      "cosmetic · touches no files" fits on one line.
+    - Snapshot in both themes: LED, state and footer readable.
+    - The footer box is 8–9 px for a 10 px line, but with caps text (no descenders) nothing visible is cut.
+  - Note: the fsck diff also has a WS-14 hunk (`choice === 'timeout'`, `noAnswer` lines). It's not part of
+    this review.
+  - Verdict: Ready for QA.
+- **QA, round 3 (2026-11-27):**
+  - Frozen snapshot, isolated instance, fsck dock at its fixed 220×150.
+
+    | theme | state | status row | `.st` scrollWidth / clientWidth | footer |
+    |---|---|---|---|---|
+    | Night Cron | "active (sleeping)", LED blue | 13 px | 110 / 110 | "COSMETIC · TOUCHES NO FILES", 200 / 200, one line |
+    | Glass | "active (sleeping)", LED blue | 12 px | 114 / 114 | same, 200 / 200, one line |
+    | Night Cron | "stopped (SIGSTOP)", LED off | 13 px | 110 / 110 | one line |
+    | Glass | "stopped (SIGSTOP)", LED off | 12 px | 114 / 114 | one line |
+
+    All six rows keep their height (13 / 12 px each). Snapshot of both themes: `ev/ws9-both.png` (LED, state, the
+    rows and the footer readable).
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
+  - 2026-11-27 · Reviewer · Ready for QA · status reads 'active (sleeping)' and fits, footer on one line, in both themes (live + snapshot)
+  - 2026-11-27 · QA · Accepted · status line readable (LED + state, fits) and footer on one line in both themes, also when stopped
 
 ## WS-10 · The first click on a widget flashes the whole layer above the app windows (~140 ms)
 - **Type:** Bug · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
@@ -629,7 +854,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-27 · QA · Accepted · user's real-mouse check passed (no flash over a browser, Navigator typing works); code paths and X11 path verified
 
 ## WS-11 · Solo mode reads GNOME settings from an empty dconf, so Glass shows the stock wallpaper and dark mode is ignored
-- **Type:** Bug · **Severity:** Medium · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Medium · **Status:** In Review · **Reporter:** QA
 - **Observation:** `setup_solo()` (`widgetsystem/__main__.py`) points `XDG_CONFIG_HOME` at
   `~/.config/widgetsystem-solo/<id>` for the whole process. `_gsettings()` then runs `gsettings` with that
   environment. dconf reads its user database from `$XDG_CONFIG_HOME/dconf/user`, which doesn't exist there, so every
@@ -647,11 +872,64 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     For example: keep the original value before `setup_solo` overrides it, or pass the solo dirs to `config.py`
     without changing the process environment.
   - A solo widget in Glass shows the user's wallpaper blur and follows prefer-dark.
+- **Dev notes (2026-11-28):**
+  - **Root cause:** `setup_solo()` overrode `XDG_CONFIG_HOME` (and `XDG_DATA_HOME`) for the whole process. dconf reads
+    `$XDG_CONFIG_HOME/dconf/user`, and `desktop.py` reads `.desktop` files and icon themes from `XDG_DATA_HOME`.
+  - **Fix:** the process keeps the user's XDG dirs, and only WidgetSystem's own folders move.
+    - `__main__.py` `setup_solo()` sets `WIDGETSYSTEM_CONFIG_DIR`, `WIDGETSYSTEM_DATA_DIR` and `WIDGETSYSTEM_CACHE_DIR`.
+      They are the same folders as before, so existing solo data stays.
+    - `config.py` reads them first; new `CACHE_DIR`.
+    - WebKit's own storage was only kept apart by the old `XDG_DATA_HOME` override, so `host_gtk.py` now gives WebKit
+      an explicit `WebsiteDataManager`: `DATA_DIR/webkit` and `CACHE_DIR/webkit`, for both normal and solo mode. That
+      also fixes WS-18 item 7: the `__main__.py` folder shared with any `python -m` WebKit app. Side effect: the
+      first-run tip shows once more after updating, because localStorage moved.
+  - **Verified:**
+    - dconf keys visible: user env 248; the old solo env 0; the new solo process 248.
+    - A real solo run (`widgetctl export-solo` into a scratch copy of the clock, throw-away `HOME`, real
+      `XDG_CONFIG_HOME`): `/wallpaper` served 644,795 bytes, the user's wallpaper file (the stock warty file is
+      5,871,771); `glassUrl` set.
+    - The server's `picture-uri` matched `gsettings` exactly. `color-scheme` is `default` on this desktop today, so
+      dark mode reads the same in both cases; with prefer-dark it would now be honoured.
+    - Normal mode: WebKit writes `localstorage/` under `widgetsystem/webkit/`.
+    - Nothing written to `~/.config` during the solo run.
+  - **Note for the PM:** CyberTasks and DeskSprite run a bundled `solo/` copy, so they get this after their `solo/`
+    is re-exported.
+  - **Files:** `widgetsystem/__main__.py` (`setup_solo()`), `widgetsystem/config.py` (`CONFIG_DIR`/`DATA_DIR`/
+    `CACHE_DIR`), `widgetsystem/host_gtk.py` (`WebsiteDataManager` + `WebView(web_context=…)`).
+- **Review (in progress, paused 2026-11-28):**
+  - Checked on the snapshot (code reading only, no instance run yet):
+    - **Normal mode paths unchanged:** `config.py` uses `WIDGETSYSTEM_CONFIG_DIR`/`DATA_DIR`/`CACHE_DIR` only
+      when they're set (an empty value falls back), otherwise exactly the old
+      `$XDG_CONFIG_HOME|~/.config/widgetsystem` and `$XDG_DATA_HOME|~/.local/share/widgetsystem`. So existing
+      layout, config and storage are found after the update, with no migration. `CACHE_DIR` is new
+      (`~/.cache/widgetsystem`).
+    - **Solo:** `setup_solo()` points the new variables at the same folders the old XDG override produced
+      (`…/widgetsystem-solo/<id>/widgetsystem`), so existing solo data stays.
+    - `RUNTIME_FILE` still uses `XDG_RUNTIME_DIR` + `WIDGETSYSTEM_INSTANCE` (`solo-<id>` in solo).
+    - No other module in `widgetsystem/` reads `XDG_*` for its own files. `install.sh` writes the autostart
+      entry, but solo doesn't run it.
+    - Testers: an `XDG_CONFIG_HOME`/`XDG_DATA_HOME` override still isolates normal mode, unless
+      `WIDGETSYSTEM_*_DIR` is set in the environment. Then it wins.
+    - **What moving WebKit storage loses:** in `shell/` and `widgets/` the only `localStorage` user is the
+      first-run tip flag (`ws-tip-launcher`), so the tip shows once more.
+  - **Left to do:**
+    - check CyberTasks and DeskSprite (and any installed widget) for `localStorage`/IndexedDB use, which the
+      move would also reset;
+    - review the other `host_gtk.py` hunks (only the `WebsiteDataManager` part has been read so far);
+    - a live check that normal mode finds an existing layout and storage, and that WebKit writes only under
+      `DATA_DIR/webkit` and `CACHE_DIR/webkit`;
+    - a solo run with a throw-away `HOME`, confirming nothing lands in the normal WidgetSystem dirs;
+    - confirming that GTK/GLib user-level writes (now in the user's real XDG dirs during solo) are only the
+      usual app ones.
+  - Suspected issues so far: none. The one user-visible effect is the reset localStorage (the tip, plus any
+    widget that used localStorage).
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-28 · Dev · In Review · solo keeps the user's XDG dirs (own dirs via WIDGETSYSTEM_*_DIR); WebKit storage in WidgetSystem's folders
+  - 2026-11-28 · Reviewer · In Review (unchanged) · review paused: normal-mode and solo paths checked by code reading (unchanged); localStorage reset limited to the tip in shell/widgets; live/solo checks left
 
 ## WS-12 · The ✦ menu runs off the bottom edge and covers the ✦ button
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation:** `launcherMenu()` opens at `r.top - 170`, and `ui.menu()` clamps it using a size measured before
   the menu has its final width. The long "Characters may tear full-screen widgets" item wraps to two lines after
   positioning. The menu ends 13–23 px below the window, so "Reload all" is cut, and the menu sits on top of the ✦
@@ -660,11 +938,56 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 - **Acceptance:**
   - The menu opens fully inside the window, above the ✦ button and not covering it, in both themes.
   - The clamp is computed after layout, or the menu is anchored with `bottom`.
+- **Dev notes (2026-11-27):**
+  - **Root cause:** `.ws-menu` had no intrinsic width, so its shrink-to-fit width depended on where it was placed. It was
+    measured at a temporary spot, then moved, and re-wrapped (the long tears item) to a taller size than the clamp had
+    used. `launcherMenu()` also guessed its position (`r.top - 170`).
+  - **Fix:**
+    - `shell/shell.css` `.ws-menu`: `width: max-content; max-width: min(340px, 100vw - 12px)`, so the measured size is
+      final.
+    - `shell/lib/ui.js` `menu()`: new `opts.anchor` (a rect): opens above it, or below when there's no room, aligned to
+      the anchor's side of the screen, never over it. It measures `offsetWidth`/`offsetHeight` (the pop-in animation
+      scales the box).
+    - `shell/runtime.js` `launcherMenu()`: passes `{ anchor: el.getBoundingClientRect() }`.
+  - **Verified** (dev instance, layer 1854×1048, ✦ button at 1749–1844 × 1008–1038): Night Cron menu
+    `[1499,704 – 1837,990]`, Glass `[1558,741 – 1838,991]`. Fully inside, 17–18 px above the button, not covering it.
+  - **Files:** `shell/shell.css` (`.ws-menu` width rules), `shell/lib/ui.js` (`menu()` anchor block, `offsetWidth`),
+    `shell/runtime.js` (`launcherMenu()` call).
+- **Review (2026-11-27):**
+  - Code:
+    - `.ws-menu` gets `width: max-content; max-width: min(340px, 100vw - 12px)`, so the size measured before
+      placing is the final one.
+    - `ui.menu()` uses `offsetWidth`/`offsetHeight` (layout size, unaffected by the pop-in scale). With
+      `opts.anchor` it opens above the anchor, or below if there's no room, aligned to the anchor's side of the
+      screen, then clamps inside the window.
+    - `launcherMenu()` passes the ✦ button's rect.
+    - Other menus (frame menus) get the same width rule, and long items wrap at 340 px.
+  - **Live (isolated instance, port 47871, layer 1854×1048):** ✦ button `[1749,1008 – 1844,1038]`.
+    - Night Cron menu: `[1499,704 – 1837,990]`.
+    - Glass: `[1558,741 – 1838,991]`.
+    - Both fully inside, above the button, not covering it.
+  - Note (non-blocking): if a window were too short for the menu above or below, the final clamp would put it
+    over the button. Not reachable at normal sizes.
+  - Verdict: Ready for QA.
+- **QA, round 3 (2026-11-27):**
+  - Frozen snapshot, isolated instance, layer 1854×1048, ✦ button at `[1749,1008 – 1844,1038]`.
+
+    | theme | menu rect | inside the window | covers ✦ | last item |
+    |---|---|---|---|---|
+    | Night Cron | `[1492,702 – 1844,1000]` | yes | no (8 px above) | "↻ Reload all", whole |
+    | Glass | `[1552,740 – 1844,1000]` | yes | no (8 px above) | "↻ Reload all", whole |
+
+    Snapshot of both: `ev/ws12-both.png`.
+  - Side note, not this ticket: opening the menu doesn't dismiss the first-run tip, which sits right above the ✦
+    button. The menu covers the tip; in Glass a little of the tip's text shows through the translucent menu.
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
+  - 2026-11-27 · Reviewer · Ready for QA · menu measured at its final width, anchored above the ✦ button; inside and not covering it in both themes (live)
+  - 2026-11-27 · QA · Accepted · menu fully inside and 8 px above the ✦ button, not covering it, Reload all whole, in both themes
 
 ## WS-14 · fsck logs "restart declined" when nobody answered
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** In Progress · **Reporter:** QA
 - **Observation:** when a widget crashes, fsck offers Restart / Leave it for 18 s. If the user doesn't answer
   (`askRestart` → `'timeout'`), `doctor()` handles it like "Leave it": it says "Restart declined. Logged." / "Fine. It
   stays broken.", sets LAST EXIT 1 and logs `EXIT 1 (restart declined)`.
@@ -673,11 +996,55 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 - **Acceptance:**
   - A timeout is reported as such (e.g. "No answer. Leaving it for now.") and isn't logged as a decline.
   - Ideally the error ticket stays open so the next run asks again.
+- **Dev notes (2026-11-27, in progress: code in place, needs a live check):**
+  - **Fix (`widgets/fsck`):** `doctor()` handles `askRestart()` → `'timeout'` separately. It says "No answer. Leaving
+    it for now; I'll ask again next run." (new `noAnswer` lines in `src/lines.js`), logs `error <label>: no answer,
+    left open`, doesn't resolve the ticket and doesn't touch LAST EXIT. The claim lapses after 20 s (`claimTimeout`),
+    so the next run asks again while the ticket lives.
+  - **Next step:** QA's repro (a dev widget that throws in `mount`, no click for 18 s): check the lines, LAST EXIT stays
+    0, the log line, and that the ticket is still open (`ctx.desktop.tickets.list()`).
+  - **Files:** `widgets/fsck/main.js` (`doctor()` timeout branch), `widgets/fsck/src/lines.js` (`noAnswer`).
+- **Live check (2026-11-28):** QA's repro in the dev instance: a dev widget `boom` that throws in `mount`, fsck on
+  the desktop, no click on Restart / Leave it.
+  - fsck said "A widget crashed. I have a wrench and opinions.", then after 18 s "No answer. Leaving it for now; I'll
+    ask again next run."
+  - LAST EXIT stays **0**, and the log has `error boom: QA boom: no answer, left open` (no "restart declined").
+  - The error ticket is still open (`kind: error`, TTL ~9 min left).
+  - **For the reviewer:** fsck's claim on the ticket doesn't lapse after 20 s as I assumed: the shell's
+    `claimTimeout` release only runs in the tear-mending tick. That's harmless for asking again: `tickets.claim()`
+    lets the claimer re-claim, so fsck's next run picks the ticket up again. Another repair widget couldn't take it
+    over in the meantime. A `tickets.release()` would be the clean way if that ever matters.
+  - **Files:** unchanged from the first pass: `widgets/fsck/main.js` (`doctor()` timeout branch),
+    `widgets/fsck/src/lines.js` (`noAnswer`).
+- **Review, round 4 (2026-11-28):**
+  - What's right: the timeout branch says `noAnswer`, logs `error <label>: no answer, left open`, leaves LAST EXIT
+    alone and doesn't resolve the ticket; "Leave it" still resolves with EXIT 1.
+  - **The claim question:** the claim does lapse. `sheet.js`'s housekeeping (every 500 ms whenever any ticket
+    exists, not only tears) drops `claimedBy` 20 s after the last `claim`/`progress`. But that doesn't matter,
+    because of the next point.
+  - **Must-fix: fsck asks again at once, in the same session, over and over.** `startSession()` loops up to 12 rounds
+    and calls `pickTicket()` after every job. `doctor()` returns `false` on a timeout with the ticket still open,
+    and `handles()` accepts a ticket fsck itself claimed, so the very next round picks the same ticket, re-claims
+    it and shows Restart / Leave it again.
+    - Live (isolated instance from the snapshot, port 47873; dev widget `boom` throws in `mount`, fsck on the desktop,
+      nobody clicks): Restart / Leave it appeared at 6, 26, 45, 65, 84, 104 and 123 s, each about 2 s after "No
+      answer. Leaving it for now; I'll ask again next run." fsck's log has six `no answer, left open` lines and
+      `stats.errors` is 6 for one crash.
+    - So the user is nagged every ~20 s for up to 12 rounds (about 4 min), then again at the next cron run while the
+      ticket lives (~10 min TTL). "I'll ask again next run" isn't what happens, and the overnight error count inflates.
+  - **Required change:**
+    1. After a timeout, skip that ticket for the rest of the session (e.g. a `skipped` set of ticket ids cleared when
+       the session starts, checked in `pickTicket()`/`handles()`), so the next cron or `ticket` run asks again,
+       once. Count `stats.errors` once per ticket, not once per ask.
+  - Note: a `tickets.release()` isn't needed for this; the 20 s lapse already lets another repair widget take it.
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-27 · Dev · In Progress · timeout no longer logged as declined; live check next
+  - 2026-11-28 · Dev · In Review · live check: timeout reported as no answer, LAST EXIT 0, ticket left open
+  - 2026-11-28 · Reviewer · In Progress · round 4: after a timeout the same session re-picks the open ticket and asks again every ~20 s (7 asks in 2 min live); skip it until the next run
 
 ## WS-15 · `run.sh` (solo runner): `log` shows the wrong file, `start` claims success when already running, an empty solo layout can't be recovered
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA
 - **Observation** (the generated `run.sh` is identical in CyberTasks and DeskSprite; tested with a throw-away
   `HOME` so nothing touched the user's solo dirs):
   1. `./run.sh log` → `widgetctl log` reads `$XDG_DATA_HOME/widgetsystem/widgetsystem.log`, the full system's log.
@@ -693,11 +1060,35 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - `run.sh log` shows the solo instance's log.
   - `run.sh` reports "already running" when it is.
   - Solo mode re-creates the default instances when its layout is empty, or doesn't allow removing the last one.
+- **Dev notes (2026-11-28):**
+  - **Fix:**
+    1. **log:** the runtime file now records the instance's log (`"log"`, `server.py` `serve()`). `widgetctl log`
+       uses it (`log_file()`). When the instance isn't running, it falls back to `WIDGETSYSTEM_DATA_DIR`, then the solo
+       folder for `WIDGETSYSTEM_INSTANCE=solo-<id>`, then `XDG_DATA_HOME`.
+    2. **start:** the `run.sh` template checks first: if the instance answers (`widgetctl list`), it prints
+       "<id> is already running" and exits. After starting it waits up to 5 s for the instance to answer, then prints
+       "started …" or "<id> didn't start; see ./run.sh log" (exit 1). The usage comment mentions `log`.
+    3. **empty layout:** `boot()` in `shell/runtime.js` treats an empty layout like no layout in solo mode, so the
+       default instances come back (solo has no launcher to add them).
+  - **Verified** (`widgetctl export-solo` into a scratch copy of the clock renamed `qa-solo-clock`, throw-away `HOME`,
+    my scratch runtime dir; never the CyberTasks/DeskSprite repos):
+    - `./run.sh` → "started qa-solo-clock"; again → "qa-solo-clock is already running";
+    - `./run.sh log -n 3` → the solo log (its "serving on 127.0.0.1:47988" line);
+    - all instances closed → `layout.json` `{"instances": []}` → stop/start → `["qa-solo-clock"]` is back.
+  - **Note for the PM:** CyberTasks/DeskSprite need a fresh `widgetctl export-solo` for the new `run.sh` and runner.
+  - **Files:** `bin/widgetctl` (`INSTANCE` + `log_file()` replacing `LOG`; the `log` command; `RUN_SH` start branch
+    and usage line), `widgetsystem/server.py` (`serve()` runtime file `log`), `shell/runtime.js` (`boot()` solo
+    empty-layout condition).
+- **Review (in progress, paused 2026-11-28):** not started. To do: `run.sh` (`log`, `start` when already running), the
+  `widgetctl log` path and the runtime file's log field; re-creating defaults for an empty solo layout, making sure it
+  can't wipe or override a non-empty layout.
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-28 · Dev · In Review · run.sh log/start fixed; empty solo layout recreates defaults
+  - 2026-11-28 · Reviewer · In Review (unchanged) · review paused before starting
 
 ## WS-16 · CyberTasks: the overdue badge cuts off the date
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation:** in Daily Jobs at the default 320 px width, "OVERDUE 24.11" renders as "OVERDUE 24…"
   (scrollWidth 88 > clientWidth 82). At the minimum width (260) it becomes "OVERD…" with no date at all. The date is
   the useful part. (On 11-21: "OVERDUE 20…", "OVERDUE 18…", "OVERDUE 19…".)
@@ -706,11 +1097,48 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - The full date is visible at the default size: a shorter label like "⚠ 24.11" or "LATE 24.11", with the title
     truncating first.
   - At the minimum width at least the date stays.
+- **Dev notes (2026-11-27):**
+  - **Fix (CyberTasks):**
+    - `src/rows.js`: the overdue tag is "LATE 24.11" (`<span class="ct-lbl">LATE </span>` + the date), class `ct-late`.
+    - `style.css`: `.ct-tag.ct-late { flex: none; overflow: visible }` (never ellipsized; the title wraps instead), and
+      `@container (max-width: 300px) { .ct-tag .ct-lbl { display: none } }`, so a narrow widget shows just the date.
+  - **Verified** (Daily Jobs, a demo job moved to 24.11):
+    - at 320 px: "LATE 24.11", scrollWidth 70 = clientWidth 70;
+    - at 260 px: "24.11", 40 = 40.
+    Snapshot at 320 px: the tag is whole, and long titles wrap.
+  - **Files:** CyberTasks `src/rows.js` (overdue tag), `style.css` (`.ct-tag.ct-late` and the `max-width: 300px` container
+    query).
+- **Review (2026-11-27, CyberTasks working tree vs its HEAD):**
+  - `src/rows.js`: the overdue tag is `ct-late` with `<span class="ct-lbl">LATE </span>` + the date; the
+    compact form keeps "!". The `title` still carries the full date.
+  - `style.css`: `.ct-tag.ct-late { flex: none; overflow: visible }`, so the tag keeps its width and the title
+    wraps instead. `@container (max-width: 300px)` hides `.ct-lbl`, leaving just the date at the 260 px
+    minimum. The widget root is `container-type: size`, so the query applies to the widget's width.
+  - Not live-tested by me (an overdue job needs CyberTasks' store). The Dev notes' 320 px "LATE 24.11" 70 = 70
+    and 260 px "24.11" 40 = 40 match the CSS.
+  - Verdict: Ready for QA.
+- **QA, round 3 (2026-11-27):**
+  - Frozen snapshot of CyberTasks (6824218 + diff). Crowded demo data with four overdue jobs (25.11 and 26.11), one
+    with a long title ("Send the quarterly report to finance"). Daily Jobs measured in both themes.
+
+    | width | Night Cron | Glass |
+    |---|---|---|
+    | 320 px (default) | "LATE 26.11", scrollWidth 70 = clientWidth 70 | "LATE 26.11", 72 = 72 |
+    | 260 px (minimum) | "26.11", 40 = 40 | "26.11", 41 = 41 |
+
+    No titles ellipsized; the tooltip keeps the full date ("Unfinished from 2026-11-26"). Snapshots:
+    `ev/ws16-*-crop.png`.
+  - Cosmetic, not blocking: at 260 px the long title wraps to two lines (title 436–476 px) while its row stays 32 px
+    (440–472), so the text pokes 4 px out of the row at top and bottom. It doesn't touch the next row (its title
+    starts at 480).
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
+  - 2026-11-27 · Reviewer · Ready for QA · LATE + date never ellipsized, label hidden under 300 px container width; code review (no live data seeding)
+  - 2026-11-27 · QA · Accepted · LATE + full date at 320 px, date alone at 260 px, never cut off, both themes
 
 ## WS-17 · Docs vs reality (README, WIDGET_API, CyberTasks README, widget index)
-- **Type:** Docs · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Docs · **Severity:** Low · **Status:** In Review · **Reporter:** QA
 - **Findings:**
   1. **README §Run** says "You need Linux with X11". GNOME Wayland is supported through XWayland since c10fc4f/1d12783.
      **§How it works** says the host window is "below all windows" (on Wayland it's the bottom of the normal layer,
@@ -733,11 +1161,45 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
      say so).
   8. **Not in docs:** the host covers only the primary monitor (see WS-6).
 - **Acceptance:** each item corrected in the respective file, or answered here as intentional.
+- **Dev notes (2026-11-28):** each finding, against the code as of today:
+  1. **README Run / How it works:** now "an X11 desktop (GNOME, Xfce, …) or GNOME on Wayland (through XWayland)".
+     The host is "at the bottom of the window stack (on Wayland: above the desktop icons, below your apps)". The
+     porting sentence now reads "a native Wayland (layer-shell), macOS or Windows host would be a new host window…"
+     instead of implying Wayland isn't supported.
+  2. **Dragging:** README says "Drag any empty spot of a widget (or Ctrl+drag anywhere on it)". WIDGET_API
+     §Frame/Dragging describes drag-from-anywhere (starts after a few px; controls don't start it), title bar,
+     Ctrl+drag, `data-ws-drag`, edit mode, and `frame.dragAnywhere: false`.
+  3. **Manifest `frame`:** `dragAnywhere` and `tearable` added to the WIDGET_API example, with what they do.
+  4. **`ctx.raf` while hidden:** fixed in WS-4 round 1 (the loop is parked). The `visibility` event row now also says
+     what hidden means since WS-4's remainder: layers out of rendering, writes cost nothing, layout reads return
+     zeros, no `resize` events, `actors()` reports the last rects, timers keep running.
+  5. **Permissions:** rewritten in WS-1 ("a declaration, not a boundary"). The `open` row matches WS-21: http(s),
+     mailto with to/cc/bcc/subject/body only, folders; files refused.
+  6. **CyberTasks README:** says standalone and WidgetSystem keep separate task lists, and gives both data paths.
+     WIDGET_API §6 says the same for any solo widget, plus that GNOME settings are shared (WS-11) and `./run.sh log`
+     exists (WS-15).
+  7. **Widget index vs README (DeskSprite):** I kept the index as is (`"private": true`, "Coming soon" in the
+     Navigator) and made the README say "(coming soon to the Navigator; runs standalone with `./run.sh`)".
+     **Decision for the PM:** if DeskSprite is ready to install, flip `private` to `false` in `registry/index.json`
+     and drop the README note.
+  8. **Primary monitor only:** a README note under Run, added with WS-6.
+  - **Today's changes also documented:**
+    - README: the ✦ menu bullet mentions the Widgets panel's copy counter (WS-25), Browse listing built-ins (WS-24)
+      and hiding; the intro says hidden widgets cost next to nothing.
+    - WIDGET_API: `ctx.frame.resize` keeps the frame on screen (WS-7); frames come back after a monitor change (WS-6).
+    - NAVIGATOR.md: Browse lists built-in and installed widgets too.
+  - **Files:** `README.md`, `docs/WIDGET_API.md` (manifest frame keys, Frame table `resize` row, Dragging paragraph,
+    `visibility` row, §6 solo paragraph), `docs/NAVIGATOR.md` (Browse bullet), CyberTasks `README.md` (separate lists
+    + data paths).
+- **Review (in progress, paused 2026-11-28):** not started. To do: check each doc change (README, WIDGET_API, CyberTasks
+  README, widget index) against the code on the snapshot.
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-28 · Dev · In Review · README, WIDGET_API, NAVIGATOR and CyberTasks README match the code; DeskSprite index left as 'coming soon' (PM decision)
+  - 2026-11-28 · Reviewer · In Review (unchanged) · review paused before starting
 
 ## WS-18 · Polish: small UX gaps found while testing the shell and built-ins
-- **Type:** Improvement · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Improvement · **Severity:** Low · **Status:** In Review · **Reporter:** QA
 - **Items** (each small; split them out if you prefer):
   1. **Look Glass = Solid in Night Cron.** The frame menu offers Glass / Tint / Solid / Clear. In Night Cron, Glass
      and Solid render pixel-identically (PIL diff of the clock: no difference; Tint differs). A first-time user
@@ -756,11 +1218,44 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
      `GLib.set_prgname("widgetsystem")` early (or give WebKit a data manager with explicit dirs). The cache dir is
      also not covered by solo mode's separate dirs.
 - **Acceptance:** each item fixed or consciously rejected in this ticket.
+- **Dev notes (2026-11-28):** item by item.
+  1. **Glass = Solid in Night Cron:** they do differ, but barely: at one pixel glass is (43,15,27) and solid
+     (28,12,15). Night Cron's glass is already an 80 %-opaque dark tint. Rather than change Night Cron's default
+     look, a theme can now list the looks that differ in it: `themes/night-cron/theme.json` `"looks": ["glass",
+     "tint", "clear"]`. The frame menu shows only those, but always keeps an instance's current look visible.
+     Verified: the Night Cron menu shows "Glass Tint Clear"; Glass shows all four.
+  2. **Gallery and single-instance widgets:** done by WS-25 (fsck shows "On desktop ×" instead of Add).
+  3. **Gallery sort (fsck after System): held.** The fix is one comparator, but it sits inside `ui.gallery()`
+     (rewritten for WS-25) and the Navigator's `filteredOn()` (WS-24); both are under review on the frozen snapshot.
+     After those are committed, replace in both places:
+     `a.name.localeCompare(b.name)` → `a.name.toLowerCase().localeCompare(b.name.toLowerCase())`.
+     WebKit here sorts by code point, which is why `localeCompare` alone put lowercase names last.
+  4. **Following fsck vs "Talks sometimes":** the follow timer no longer returns when `talk` is off; only its chatter
+     line checks `talk`. Verified with talk off: Mochi followed an awake fsck (x 311 → 823) and never fell.
+     **Hunk note:** this is two lines in the same timer as WS-26's target clamp, so the diff hunks touch.
+  5. **Sliders show their value:** a range field in `ui.settingsDialog()` shows an `<output>` next to the slider,
+     updated on input. Verified: Mochi's Energy level showed 1 → 1.6 while dragging (snapshot checked).
+  6. **Tears toggle feedback:** menu items can be `keepOpen`: the item stays, and its action returns the new
+     `{icon, label}`. The tears item uses it. Verified: ☑ → ☐ with the menu still open, and config.json
+     `"tears": false`.
+  7. **WebKit data dir name:** done by WS-11. WebKit now gets an explicit `WebsiteDataManager` in WidgetSystem's
+     data and cache folders (also in solo mode), so `__main__.py` isn't used anymore and `set_prgname` isn't needed.
+  - **Performance:** none of these run while idle (menus, dialogs, one Mochi timer condition).
+  - **Files:**
+    - `themes/night-cron/theme.json` (`looks`);
+    - `shell/runtime.js` (`frameMenu()` looks filter; `launcherMenu()` tears item `keepOpen`);
+    - `shell/lib/ui.js` (`menu()` keepOpen item; `settingsDialog()` range field);
+    - `shell/shell.css` (`.ws-field-range`, `.ws-field-val`, after `.ws-menu-label`);
+    - `widgets/pet/main.js` (fsck-follow timer guard and chatter condition).
+- **Review (in progress, paused 2026-11-28):** not started. To do: the theme looks list, slider values, the tears
+  toggle in place, and Mochi following fsck with talk off.
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-28 · Dev · In Review · items 1,4,5,6 fixed; 2 by WS-25, 7 by WS-11; item 3 held until WS-24/25 are committed (one comparator)
+  - 2026-11-28 · Reviewer · In Review (unchanged) · review paused before starting
 
 ## WS-4 · "Hide widgets" makes a moving creature's animation loop spin at the display rate forever (hidden costs more CPU than visible)
-- **Type:** Bug (performance) · **Severity:** Medium · **Status:** Reopened · **Reporter:** QA
+- **Type:** Bug (performance) · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
 - **Observation:** `ctx.raf()` (`shell/runtime.js`) keeps calling `requestAnimationFrame` while `S.hidden` and only
   skips the callback. Mochi (and fsck) stop their loop *from inside the callback* once settled (`settled()` →
   `stopLoop()`), which never runs while hidden. Mochi's 250 ms decision timer keeps waking the loop (`decide()` →
@@ -861,14 +1356,117 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
       `say()` and widgets skip DOM writes while hidden (Mochi's blink and talk; sysmon could skip its refresh on
       `visibility`).
     - The same A/B shows hidden Mochi within the noise of the empty layer (web delta CI includes 0).
+- **Dev notes, remainder (2026-11-27):**
+  - **Root cause:** `body.ws-hidden` only made the layers `opacity: 0; visibility: hidden`. They were still rendered, so
+    any DOM write under them (Mochi's blink and squash, a `say()` bubble, sysmon's 2 s refresh) cost a full-layer host
+    paint (WS-23).
+  - **Fix:**
+    - `shell/runtime.js` `toggleHidden()`: 300 ms after hiding (after the fade) it caches the actors' rects and adds
+      `body.ws-asleep`. Showing removes it first.
+    - `shell/shell.css`: `body.ws-asleep` sets `display: none` on `#ws-desk`, the overlays, the bubble layers and the
+      rims. `content-visibility: hidden` was tried first: it cut most paints, but a sysmon refresh, a new bubble or
+      Mochi's squash still painted (3–6 per 30 s).
+    - `Instance.mount()` ResizeObserver: ignores the 0×0 while asleep and a repeat of the last size, so widgets get no
+      `resize` events from hiding or showing.
+    - `actorsList()`: while asleep, returns each actor's last measured rect (`el.wsRect`), so `ctx.desktop.actors()`
+      stays right for other widgets.
+    - CyberTasks `week.js` (WS-8 hunk) recounts its "+N MORE" on `visibility`.
+  - **Measured** (dev instance, port 47852, host paint counter):
+    - Host paints over 60 s hidden, with a `say`, a `feed` and a `jump` sent while hidden:
+      - Mochi only: 29 before → content-visibility 1–2 → **0**.
+      - Stock layout (clock + sysmon + Mochi): 43 → content-visibility 22 → **0**.
+    - A/B, 8 × 15 s, ABBA, A = Mochi added then hidden, B = empty layer, paired A−B with 95 % CI:
+
+      | | web % | host % | paints/s | rAF available |
+      |---|---|---|---|---|
+      | before (QA round 2) | +0.71 ±0.26 | +0.45 ±0.21 | +0.90 | 16/16 |
+      | after | **+0.10 ±0.10** | **+0.02 ±0.13** | **0.00** | 16/16 |
+
+      Means: hidden Mochi web 0.47 / host 0.77 vs empty 0.37 / 0.74. System busy ≈1.28 cores (video wallpaper and the
+      user's own instance) in both phases.
+  - **Show restores everything:** the frames' rects are identical before and after, Mochi stands where it was (a jump
+    sent while hidden plays out after showing), and a bubble said while hidden appears centred above Mochi on show.
+  - **Files (remainder hunks):** `shell/runtime.js` (`toggleHidden()` + `asleepTimer`; `Instance.mount()` ResizeObserver
+    guard; `actorsList()` cached rects), `shell/shell.css` (`body.ws-asleep` rule under the `ws-hidden` rule),
+    CyberTasks `src/week.js` (`visibility` handler, listed under WS-8).
+- **Review, remainder (2026-11-27):**
+  - Code:
+    - `toggleHidden()` (`shell/runtime.js`) adds `body.ws-asleep` 300 ms after hiding, cancelled by
+      `clearTimeout` on every toggle, and removes it before broadcasting `visibility` on show.
+    - `shell.css` sets `display: none` on desk, overlays, bubble layers and rims. `#ws-ui` (✦ menu, modals,
+      gallery, Navigator) and `#ws-particles` aren't in the list, so menus keep working while asleep, and
+      particles already skip bursts while hidden.
+    - The ResizeObserver guard (`Instance.mount()`) drops callbacks while asleep and a repeat of the last size.
+      A real resize made while asleep is still delivered at wake, because its size differs from the last one
+      seen. A widget mounted while asleep gets its first `resize` at wake (`seen` starts empty).
+    - `actorsList()` caches `el.wsRect` while awake and reports it while asleep.
+    - Frame rects (`getRect`, `desktop.widgets()`) come from cfg, so they're unaffected.
+  - **Live, isolated instance (port 47871), host paint counter on, stock layout + a probe widget:**
+    - Hidden for 30 s, with a `feed` sent to Mochi and a `say` from the probe while hidden: **0 host paints**.
+    - Plain hide/show: no `resize` event.
+    - `ctx.frame.resize(300, 200)` while asleep: no event while asleep, then exactly one at wake (272×172
+      content box).
+    - `ctx.desktop.actors()` while asleep returned Mochi's last rect (159, 748, 56×50), not 0×0.
+    - Fast hide/show/hide (three toggles within 300 ms) → hidden and asleep; show/hide/show → shown, not
+      asleep. No stray class either way.
+  - Notes (non-blocking):
+    - An actor created while asleep has no cached rect yet and reports 0×0 until shown.
+    - A widget mounted while asleep measures 0×0 inside `mount()` and only gets its real size from the wake
+      `resize`. That's fine for widgets that listen to `resize`.
+    - Possibly cosmetic: on show, the layers come back from `display: none` and lose their opacity transition
+      the same instant, so the fade-in may not play. I didn't check this visually.
+  - Verdict: Ready for QA.
+- **QA, round 3 (2026-11-27):**
+  - Frozen snapshot: a worktree of f12fe55 plus the working-tree diff taken at 22:58, plus the untracked perf files.
+    Isolated instance on port 47881 with all four XDG dirs in a scratch dir, demo data only, host paint counter on,
+    hour pinned to 14:00. The snapshot has the WS-19 Mochi work in it.
+  - **0 host paints while hidden:**
+    - stock layout (clock, sysmon, Mochi), 60 s hidden with `say`, `feed` and `jump` sent to Mochi: **0 paints**;
+    - Mochi alone, 60 s hidden with `say`, `feed` and `jump`: **0 paints**;
+    - `body` is `ws-hidden ws-asleep` while hidden.
+  - **Show restores everything:**
+    - stock layout: frame rects (cfg and DOM) identical before and after; Mochi back at the same spot
+      (`translate(231.4px, 798px)`);
+    - a `feed` queued while hidden plays out after showing: Mochi was mid-flight 0.6 s after show and stood on its
+      nest 3 s later;
+    - a bubble said just before showing appears centred above Mochi (bubble x 202–377, Mochi centre 289; bubble
+      bottom 807, above Mochi's top 817).
+  - **A/B, 8 × 15 s, AB/BA, A = Mochi added and then hidden, B = empty layer.** The hide was confirmed in every A
+    phase (`hidden = true` 8/8). Paired A−B with 95 % CI:
+
+    | | hidden Mochi | empty | A−B |
+    |---|---|---|---|
+    | web % | 0.95 | 0.84 | +0.11 ±0.07 |
+    | host % | 0.93 | 0.94 | −0.01 ±0.08 |
+    | Xwayland % | 0.24 | 0.08 | +0.16 ±0.41 |
+    | host paints/s | 0 | 0 | 0 |
+    | page rAF calls/s | 0 | 0 | 0 |
+
+    rAF was available in all 16 samples (the layer wasn't covered). The web delta's CI just misses 0, but at +0.1
+    point it is the hidden widget's JS timers (Mochi's 250 ms tick). Nothing paints, and host CPU is at the empty
+    level. I accept this as "at the empty-layer level" (round 1: +2.4 web; the original bug: hidden 5.5 % vs
+    visible 3.1 %).
+  - **Correction to my round-2 numbers.** The round-2 A/B table above ("hidden Mochi 1.28 / empty 0.57 … 0.90
+    paints/s") did **not** measure a hidden Mochi. That script's hide call failed (shell quoting: a syntax error in
+    the eval), so its A phases were Mochi *shown*. The same mistake hit my first run today (A = shown: web +0.81
+    ±0.14, paints 0.58/s). The round-2 reopen still stood on the correctly hidden checks: 2 and 14 paints in 40 s
+    from blinks and bubbles, and the Dev measured 29 paints in 60 s before this fix. The scripts now use the hide
+    from a file and log `hidden` after every hide.
+  - **Fade-in on show (the reviewer's question): it no longer plays.** `#ws-desk` opacity sampled every 20 ms,
+    starting in the same eval as the show: `1.00` at 3 ms and after, with no CSS transition running. The fade-out
+    on hide still plays (1.00 → 0.76 → 0.41 → 0.20 → 0.07 → 0.01 → 0 over ~250 ms, then `display: none`). This is
+    cosmetic: widgets pop in instead of fading. Filed as WS-27, not a blocker here.
 - **History:**
   - 2026-11-25 · QA · Open · filed
   - 2026-11-25 · Dev · In Review · ctx.raf loops parked while hidden; hidden Mochi at empty level
   - 2026-11-26 · Reviewer · Ready for QA · loops park/resume correctly, nothing leaks on unmount, 0 rAF while hidden; hidden Mochi ≈ +0.5 pt over empty in my A/B
   - 2026-11-27 · QA · Reopened · 0 rAF while hidden (fixed), but the hidden layer still paints 0.9/s (blinks, bubbles): hidden Mochi +0.71 web / +0.45 host / +0.57 Xwayland over empty
+  - 2026-11-27 · Dev · In Review · hidden layers leave rendering after the fade: 0 paints while hidden; web CI includes 0
+  - 2026-11-27 · Reviewer · Ready for QA · remainder: ws-asleep gives 0 host paints hidden (stock layout + feed + say); resize guard, actor cache and toggle race verified live
+  - 2026-11-27 · QA · Accepted · 0 host paints and 0 rAF over 60 s hidden (stock and Mochi-only, with say/feed/jump); A/B hidden Mochi vs empty web +0.11 ±0.07, host −0.01, paints 0; show restores; round-2 A/B numbers corrected; no fade-in on show → WS-27
 
 ## WS-13 · Analog clock ignores "Show seconds" and repaints every second
-- **Type:** Bug (performance) · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug (performance) · **Severity:** Low · **Status:** Ready for QA · **Reporter:** QA
 - **Observation:** in analog mode the seconds hand is always drawn and rotated every second
   (`widgets/clock/main.js`, `.hand.s`), even with `seconds: false` (the default). Digital mode respects the setting
   and touches the DOM once a minute. Each tick recomposites the full-screen layer.
@@ -877,8 +1475,42 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 - **Acceptance:**
   - Analog mode hides the seconds hand when "Show seconds" is off and then updates once a minute.
   - With seconds on, the cost stays as it is now.
+- **Dev notes (2026-11-27, in progress: fix verified, measurement to redo):**
+  - **Fix (`widgets/clock/main.js` `render()`):** in analog mode with "Show seconds" off, the seconds hand is hidden
+    (`display: none`) and the hands are computed from whole minutes, so they move once a minute. Every write is guarded
+    (hand transforms, weekday text), so the 1 s timer writes nothing in between. With seconds on, it behaves as before.
+  - **Verified:** `{mode: analog, seconds: false, secHandDisplay: none}`.
+  - **Measurement to redo:** an A/B of the new analog clock vs HEAD's (as a dev widget `clockorig`) gave web 0.58 vs
+    0.75 and host 0.78 vs 0.87, but only 0.02 vs 0.03 paints/s for both. HEAD should paint about 1/s, so the layer was
+    probably covered (WebKit suspends rendering). Redo with the rAF-available probe.
+  - **Files:** `widgets/clock/main.js` (`render()` analog branch).
+- **Measurement redone (2026-11-28):** A/B, 6 × 15 s, ABBA, dev instance, rAF verified firing in every sample (1.0),
+  system ≈1.3 cores busy (QA measuring at the same time, so rely on the paint counts). A = the new analog clock, B =
+  HEAD's (as dev widget `clockorig`), both with "Show seconds" off:
+
+  | | web % | host % | host paints/s |
+  |---|---|---|---|
+  | new | 0.54 | 0.96 | **0.17** |
+  | HEAD | 1.37 | 1.47 | 1.00 |
+  | A−B (95 % CI) | **−0.82 ±0.23** | **−0.51 ±0.17** | −0.83 ±0.43 |
+
+  - The remaining 0.17/s is about 2.5 paints per 15 s phase: the clock is re-added each phase, so late first-render
+    paints fall inside the sample. At steady state the hands move once a minute.
+  - The earlier 0.02/0.03 run was taken while the layer was covered.
+- **Review, round 4 (2026-11-28):**
+  - Code (`widgets/clock/main.js` `render()`): with "Show seconds" off the hands use whole minutes, the seconds hand
+    is `display: none`, and every write (hand transforms, the seconds hand's display, the weekday) is compared
+    first. The 1 s timer stays, but it only reads. With seconds on it behaves as before.
+  - Live (isolated instance from the snapshot, port 47873; clock set to analog, a MutationObserver on its shadow root):
+    - seconds off, 65 s: **2 mutations** (the hour and minute hands at the minute), seconds hand `display: none`;
+    - seconds on, 5 s: 23 mutations (hands every second, as before), seconds hand shown.
+  - The A/B in the dev notes (rAF verified firing, 1.0 → 0.17 paints/s) matches.
+  - Verdict: Ready for QA.
 - **History:**
   - 2026-11-25 · QA · Open · filed
+  - 2026-11-27 · Dev · In Progress · analog hides seconds hand when off; re-measure
+  - 2026-11-28 · Dev · In Review · A/B redone with rAF firing: 1.0 → 0.17 paints/s, web −0.82, host −0.51
+  - 2026-11-28 · Reviewer · Ready for QA · round 4: analog with seconds off writes the DOM once a minute (2 mutations in 65 s, live)
 
 ## WS-19 · Mochi is the main idle CPU cost: ~2.4 % web + ~2.2 % host on average, and its loop wakes at 144 Hz to draw 40 fps
 - **Type:** Performance · **Severity:** Medium · **Status:** In Progress · **Reporter:** QA
@@ -904,44 +1536,184 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     the input region for moving creatures updates at most a few times per second, or uses a larger padded rect; no
     blur filter on moving parts.
   - Re-measure with the perf harness when it lands.
-- **Dev notes (2026-11-26, in progress):**
-  - **Done:**
-    - `ctx.raf` paces frames with a timer and requests one animation frame only when a frame is due (`animLoop` in
-      `shell/runtime.js`, shared with WS-4). Mochi's 40 fps loop makes ~40 rAF calls/s while moving instead of 144.
-    - Speech bubbles no longer rAF at every vsync. Review follow-up (also done): a loop now repositions only its own
-      instance's bubbles (`liveBubbles` entries carry `inst`), and a bubble's timer slows to 2 Hz while widgets are
-      hidden. Particles run at ~40 fps.
-    - Input region: interactive overlay rects are padded and snapped outward to a 32 px grid (`updateRegion`). The
-      120 ms poll only runs while some instance has interactive overlays (plus a 1 s safety check). Modals report
-      open/close through `ui.onModalChange` (`shell/lib/ui.js`).
-    - Mochi (`widgets/pet`): no blur filter on `.shadow` (radial gradient instead); `.body`/`.eye` transitions use
-      `steps()`; `renderNest()` writes only changed text/classes; stats are saved on the first life tick and then
-      once a minute (was every 5 s).
-  - **Measured (round 1 of this ticket; dev instance, 5 × 15 s A/B Mochi vs empty, hour pinned to 14:00; web / host %):**
-    - before: Mochi **3.55 / 2.87** vs empty 0.32 / 0.39; rAF 25.0/s; region updates 22.4 per 30 s
-    - after: Mochi **1.83 / 1.91** vs empty 0.17 / 0.32; rAF 3.1/s; region updates 16.8 per 30 s
-    - Delta over empty: 5.7 → 3.25 points. The acceptance target (< 2 % combined) is not met yet.
-  - **Started, not finished:** measuring what a region update costs (A/B on an empty layout, 4 injected
-    `host.inputRegion` calls/s vs none). The run was cut short; its one row (A: web 0.20, host 0.33) hints that region
-    updates are cheap, so the remaining cost may be the frames themselves (40 fps compositing while Mochi moves).
-  - **Next step:**
-    1. Re-run that region-cost A/B (4 × 15 s).
-    2. If region updates are cheap, A/B Mochi at `fps: 30` vs 40, and check the perf agent's frame counter
-       (`WIDGETSYSTEM_PERF_FRAMES`) for frames per trip.
-    3. Otherwise try a 64 px grid or a rate limit for overlay-only region changes.
-    4. Re-measure Mochi vs empty after the WS-2/3 changes (exact integration, `pet.on`) and the bubble change.
-  - **Files so far:** `shell/runtime.js` (`animLoop` incl. per-instance bubbles, `say()` pump/`follower`,
-    `updateRegion` snapping, region poll + `ui.onModalChange`), `shell/lib/ui.js`, `shell/lib/particles.js`,
-    `widgets/pet/style.css`, `widgets/pet/main.js` (`renderNest` guards, life tick `lifeTicks`/`st.t`).
+- **Dev notes (2026-11-27, round 3; replaces the earlier in-progress notes):**
+  - **What drives the cost:** host paints. Each one costs ≈0.9 % of a core, whatever its size (WS-23). Input-region
+    updates turned out minor:
+    - 4 updates/s added web +0.60 / host +1.00 on an empty layer (~0.4 % per update/s);
+    - Mochi now makes ~0.1 updates/s;
+    - the 120 ms region poll itself, with an interactive overlay present, is web +0.13 ±0.17 (noise).
+  - **Mochi's paints by source** (300 s shown, MutationObserver + paint counter): the round-2 version spent ~half its
+    paints on blinks (3–8 s apart, 2 paints each), then the walk, then bubble CSS steps.
+  - **Fix (all in place, Mochi looks the same):**
+    - `shell/runtime.js` (from rounds 1–2): `animLoop` paces frames with a timer (one rAF per frame); bubbles follow their
+      own speaker; the bubble timer slows to 2 Hz while hidden; the region rects are grid-snapped; the region poll is
+      gated, plus `ui.onModalChange`. `shell/lib/particles.js`: ~40 fps, nothing while hidden.
+    - `widgets/pet/main.js`:
+      - the loop runs at 30 fps; walking draws a stepped waddle at 12 fps; air and drag draw at 30 fps; the final pose is
+        always drawn;
+      - blinks every 6–14 s (was 3–8);
+      - rest between trips 6–16 s (was 4–13);
+      - write-guarded `renderNest()`; stats saved on the first life tick, then once a minute.
+      - **Sleeping-Mochi bug (older than round 1):** while asleep, `decide()` returns early without setting `pet.next`,
+        so the 250 ms timer called `decide()` + `wakeLoop()` on every tick and restarted the loop ~2–4×/s all night.
+        Asleep now skips decisions, and the "z" is stepped by that same timer every 2 s (`data-z`) instead of a CSS
+        animation, whose `steps(3)` applied per keyframe segment: 6 changes per cycle.
+    - `widgets/pet/style.css`: no blur filter on `.shadow`; the squash and the blink are instant (no transition frames);
+      `.zzz[data-z]` states.
+    - `shell/shell.css`: the bubble pop-in is `steps(2)` and the fade-out a single step.
+  - **Measured** (dev instance, port 47852, host paint counter; rAF was available in every sample, never covered;
+    system ≈1.3 cores busy (video wallpaper, the user's own instance), except ≈0.87 in the last asleep run):
+    - **Steady state, 300 s shown, Mochi alone, hour pinned to 14:00** (the target metric):
+
+      | | paints/s | blink frames | move frames | bubble frames |
+      |---|---|---|---|---|
+      | round 2 (QA's version, as dev widget `petr2`) | 0.63 | 100 | 75 | 6 |
+      | now | **0.47** | 56 | 67 | 9 |
+
+    - **A/B, 10 × 15 s, ABBA, Mochi re-added every A phase vs empty, paired A−B ±95 % CI.** Each phase includes the
+      greeting bubble and the first trip, so paints/s read higher than steady state:
+      - round 2: web +0.79 ±0.18, host +0.49 ±0.19, paints +0.99, rAF 1.17/s. This reproduces QA's
+        +0.82 / +0.42 / 0.95.
+      - with blink/rest cut: web +0.79 ±0.12, host +0.47 ±0.15, paints +0.79, rAF 0.91/s.
+      - Web/host CPU didn't move measurably here: at <1 paint/s the paint share sits inside this design's noise.
+    - **Asleep Mochi vs empty, 6 × 15 s ABBA:**
+
+      | | web | host | paints/s | rAF/s |
+      |---|---|---|---|---|
+      | before | +1.40 ±0.12 | +1.44 ±0.30 | 1.40 | 3.33 |
+      | after | **+0.73 ±0.12** | **+0.32 ±0.09** | **0.53** | **0** |
+
+    - Earlier in this ticket (round 1, 2026-11-25/26): Mochi vs empty 3.55 / 2.87 → 1.04 / 0.98 (web / host %); HEAD's
+      Mochi on the same shell 6.6 paints/s → 1.07.
+  - **For the reviewer:** "idle" here means shown with no interaction, trips included. A Mochi standing still paints
+    only for blinks: ~0.2/s.
+  - **WS-26** (Mochi drops off its porch when following fsck) is untouched.
+  - **Files (WS-19 hunks):**
+    - `widgets/pet/main.js`: `renderNest` guards; `decide()` `pet.next`; `stopLoop`/`wakeLoop` fps; `step()` drawing
+      block; the 250 ms timer (sleep branch, `zzz`, blink interval); life tick `lifeTicks`/`st.t`.
+    - `widgets/pet/style.css`: `.body` transition removed; `.eye` transition removed; `.shadow` gradient; `.zzz` states;
+      neon `.shadow` filter.
+    - `shell/shell.css`: `.ws-bubble` animation/transition steps.
+    - `shell/lib/particles.js`: `STEP` pacing, hidden check.
+    - `shell/lib/ui.js`: `onModalChange` + calls in `openModal`/`closeModal`.
+    - `shell/runtime.js`: `animLoop`/`loops` section; `ctx.raf`; `say()` (`liveBubbles`, pump, typing); `updateRegion`
+      snapping; the region poll interval + `ui.onModalChange(scheduleRegion)`.
+- **Review (2026-11-27):**
+  - **Shell:**
+    - `animLoop` (timer, then one rAF per frame; parked while hidden) was reviewed under WS-4 and is unchanged.
+    - `say()`: typing is time-based (~40 chars/s), and `place()` returns early while hidden. The pump runs at
+      33 ms while typing, 100 ms otherwise and 500 ms while hidden, and `close()` clears it. Bubbles follow
+      their speaker through `liveBubbles`.
+    - Region: interactive overlays are padded and snapped outward to a 32 px grid. The 120 ms poll only runs
+      while an instance has interactive overlays (and not while hidden), with a once-a-second safety tick and
+      nothing in browser mode. `ui.onModalChange(scheduleRegion)` covers modals opening and closing.
+    - `particles.js` paces at 25 ms and skips bursts while hidden.
+    - Bubble CSS: pop-in `steps(2)`, fade-out `steps(1)`.
+  - **Mochi (`widgets/pet/main.js`, `style.css`):**
+    - **Stepped walk:** physics runs every frame at 30 fps, drawing happens at 12 fps while walking, and the final
+      pose is always drawn (`settled()` makes it due), so Mochi never stops between poses.
+    - **Intervals:** blinks every 6–14 s, rests between trips 6–16 s.
+    - **Sleep:** the sleep branch skips `decide()`, so the old loop restart (2–4 per second all night) is gone.
+      The "z" steps from the 250 ms timer every 2 s through `data-z` 0/1/2.
+    - **Styles:** no blur filter on `.shadow` (gradient instead), and no transitions on the squash or the blink.
+  - **Can stats be lost on quit?** Practically no.
+    - Feed and play `save()` immediately.
+    - The life tick saves once a minute and keeps `st.t` current in memory. A remount in the same page reads
+      the cached object, so it decays from there.
+    - After a quit, load-time `decay()` recomputes from the saved `st.t`.
+    - The only loss: up to 60 s of the sleep-vs-awake energy difference (+30 vs −6 per hour), about
+      0.6 points at most.
+  - **Spot check (isolated instance, port 47871, host paint counter, Mochi alone, shown, hour not pinned):**
+    120 s → 0.72 paints/s, 1.6 rAF/s. The Dev notes' steady state is 0.47 over 300 s with the hour pinned; a 120 s
+    window with random trips is noisy. QA's A/B decides the acceptance.
+  - Notes (non-blocking):
+    - The 32 px region snap plus 10 px padding blocks clicks up to ~42 px around a creature (was 10 px). A
+      click that misses Mochi in that band doesn't reach the desktop or app below. A 16 px grid would halve
+      that, at a few more region updates.
+    - Mochi's 0.72 vs 0.47 paints/s above may also partly come from the hour (14:00 pinned vs live).
+  - Verdict: Ready for QA.
+- **QA, round 3 (2026-11-27 night and 2026-11-28):**
+  - Two frozen snapshots of the working tree (2026-11-27 22:58, and the PM's 2026-11-28 snapshot, copied before
+    use). Isolated instance on port 47881 with all four XDG dirs in a scratch dir, host paint counter on, hour pinned
+    to 14:00, Mochi alone. rAF was available in every sample (144–145/s, one 137), so the layer was never covered.
+    Desktop: 1.3–1.9 cores busy in the background (other agents' instances on 47852 and the user's own instance were
+    running), so Xwayland/gnome-shell deltas are noise here (Xwayland 6–17 % with nothing of ours changing). The
+    numbers below are the instance's own CPU and paint counts.
+  - **Steady state, shown Mochi, 300 s per run, after 25 s of settling:**
+
+    | snapshot | nest | paints/s | web % | host % | page rAF calls/s | disposers at end |
+    |---|---|---|---|---|---|---|
+    | 11-28 | stock spot (60, 798) | **0.79** | 1.40 | 1.53 | 1.82 | 4 |
+    | 11-28 | mid-screen (700, 600) | **0.97** | 1.60 | 1.67 | 2.23 | 4 |
+    | 11-28 | stock spot, with source breakdown | **0.76** | – | – | – | – |
+    | 11-27 | mid-screen (700, 600), run 1 | **0.95** | 1.76 | 1.97 | 1.77 | 4 |
+    | 11-27 | mid-screen (700, 600), run 2 | **1.19** | 1.83 | 1.99 | 2.58 | 4 |
+
+    The target of about 0.5 paints/s is **not met** in any of five 300 s runs (0.76–1.19, mean ≈ 0.93). The Dev's
+    0.47 and the reviewer's 0.72 are at the low end of this spread.
+  - **Where the paints come from** (MutationObserver over 300 s, distinct frames with a change; 228 paints):
+    - walking/jumping (`.pet` transform): 172 frames, about 75 %;
+    - blinks (`.pet` class on/off): 56 frames (28 blinks), about 25 %;
+    - no bubble, squash or nest-text changes in that window.
+    The Dev's 300 s had 67 move frames. The rate is set mostly by how far Mochi happens to walk: a long trip at the
+    12 fps waddle is 20–45 paints.
+  - **Asleep Mochi** (energy 5, `.sleep` on): **0 rAF calls/s** over 120 s, as required. But it still paints
+    **0.49/s**: the "z" steps every 2 s, all night. Asleep vs empty A/B: web +0.68 ±0.27, host +0.27 ±0.22,
+    paints 0.62/s, so a sleeping Mochi costs almost as much as an awake one.
+  - **A/B, shown Mochi vs empty layer, 8 × 15 s** (Mochi re-added each A phase): web 1.55 vs 0.74 (**+0.81 ±0.27**),
+    host 1.33 vs 0.91 (**+0.42 ±0.14**), Xwayland −0.3 ±4.1 (noise), paints +0.56/s. Web + host = 1.23 points, so
+    the ticket's written criterion ("below 2 % combined") **is met**; round 1 was +2.4 / +2.2. The 11-27 snapshot
+    gave the same: +0.81 ±0.14 / +0.47 ±0.11.
+  - **Region snap and click-through** (read from the window's X input shape; no input injected):
+    - Mochi on the floor at x 898–954, y 995–1045 → input rect 864–992 × 960–1056 (128×96). That's 34 px left,
+      38 px right and 35 px above Mochi where a click lands on the widget layer instead of the desktop: 12 288 px²
+      for a 2 800 px² creature.
+    - On its nest the band is 19–21 px at the sides, 12 px above.
+    - Only the bare desktop is affected: app windows sit above the layer, so clicks on apps always reach them. A
+      desktop icon (DING) whose edge is within ~35 px of a walking Mochi misses the click while Mochi is there.
+    - My judgement: acceptable for now, since Mochi moves on and the user can click again. But a 16 px grid would
+      halve the band for ~0.1 more region updates/s, which is negligible (≈0.4 % per update/s). Filed as WS-28 (Low).
+  - **Reopened, for the steady-state paint rate only.** The CPU criterion and asleep 0 rAF pass, and the code
+    changes are fine.
+  - **To accept:**
+    - Shown Mochi under ~0.5 paints/s over 300 s, in at least two runs.
+    - Asleep Mochi near 0 paints/s, e.g. a static "z" or one step every 6–10 s.
+    - Options for the awake rate: draw the waddle at ~8 fps, shorter or fewer walks, blinks every 10–20 s.
+- **Dev notes, round 4 (2026-11-28, in progress; paused):**
+  - **Done (code in place, syntax-checked, not yet measured):** in `widgets/pet/main.js`, in WS-19's own lines, apart
+    from WS-26's hunks (`updatePlatforms`, `support()`, airborne landing, fsck-follow timer):
+    - `decide()`: rest between trips 8–20 s (was 6–16); walks at most ±160 px (was ±260).
+    - `step()` drawing block: the waddle is drawn at 8 fps (was 12); air and drag stay at 30 fps.
+    - The 250 ms timer: blinks every 12–24 s (was 6–14). Asleep, the "z" sits still in its middle position
+      (`data-z="1"`, set once): no stepping, so a sleeping Mochi paints nothing. `zT`/`zStep` removed.
+  - **Expected, from QA's breakdown** (172 move + 56 blink frames per 300 s at the stock spot):
+    - moves ×8/12 for the frame rate, ×~0.8 for the longer rests, plus shorter walks: ≈ 80–90 frames;
+    - blinks ≈ 33 frames;
+    - total ≈ 0.4 paints/s shown, ≈ 0 asleep.
+  - **Next step:** isolated instance on port 47852 with all four XDG dirs and `WIDGETSYSTEM_CONFIG_DIR`/`_DATA_DIR`/
+    `_CACHE_DIR` set, host paint counter on, hour pinned to 14:00. Then:
+    - at least three 300 s steady-state runs with Mochi alone, nest at QA's spots (60, 798) and (700, 600), after
+      25 s of settling;
+    - report paints/s per run and the mean, the source breakdown (MutationObserver probe), and rAF availability;
+    - a 120 s asleep count (energy 5);
+    - check Mochi still looks alive (waddle at 8 fps).
+    If the mean isn't under ~0.5, next lever: rarer walks, or a 6 fps hop.
+  - **Still uncommitted under WS-19:** the earlier Mochi tuning (12 fps waddle → now 8, blink/rest intervals,
+    write-guarded nest, save once a minute, instant squash/blink, `.zzz` states, no blur), the region snap and poll,
+    `ui.onModalChange`, the bubble `steps()` CSS.
 - **History:**
   - 2026-11-25 · QA · Open · filed
   - 2026-11-25 · Dev · In Progress · paced ctx.raf, grid-snapped region, Mochi write guards; 5.7 → 3.25 points, region left
   - 2026-11-26 · Dev · In Progress · bubble follow-up from WS-1 review done; region-cost measurement to redo
+  - 2026-11-27 · Dev · In Review · steady-state Mochi 0.63 → 0.47 paints/s; asleep loop-restart bug fixed (web +1.40 → +0.73, host +1.44 → +0.32)
+  - 2026-11-27 · Reviewer · Ready for QA · animLoop/pump/region/particles/Mochi changes reviewed; asleep loop-restart fix right; stats safe on quit; 0.72 paints/s shown in a 120 s spot check
+  - 2026-11-28 · QA · Reopened · shown Mochi 0.76–1.19 paints/s over five 300 s runs (target ~0.5; 75 % walking, 25 % blinks); asleep 0 rAF but 0.49 paints/s from the z; A/B web +0.81 / host +0.42 (combined 1.23 % < 2 %, met); region band 34–38 px → WS-28
+  - 2026-11-28 · Dev · In Progress · round 4 tuning in place (8 fps waddle, shorter/rarer walks, blinks 12–24 s, still z); not measured yet
 
 ---
 
 ## WS-20 · fsck's mascot stands on the neighbouring widget when its dock is at the screen top
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA (DeskSprite)
+- **Type:** Bug · **Severity:** Low · **Status:** Ready for QA · **Reporter:** QA (DeskSprite)
 - **Observation:**
   - Default auto-placement puts fsck's dock at (770,24, 220×150) and DeskSprite's nest 18 px to its right, at
     (1008,24).
@@ -952,29 +1724,237 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     instance, HEAD 1d12783).
 - **Acceptance:** when the side spot overlaps another widget's rect, fsck picks the other side or a free spot
   below its dock, and never covers another widget's content while docked.
+- **Dev notes (2026-11-27):**
+  - **Fix (`widgets/fsck/main.js` `dockSpot()`):** with the dock at the screen top, fsck tries the right side, then the
+    left. A side counts only if fsck's 64×80 box stays on screen and overlaps no other (non-expanded) widget. If both
+    are taken, it sleeps under the dock. `sitOnDock()` already re-runs on every `layout` event, so it moves when a
+    neighbour arrives.
+  - **Verified** (dock at (770, 24); a dev widget instead of DeskSprite; alignment inspector off so fsck stays docked;
+    12 s settle):
+    - neighbour at (1008, 24), DeskSprite's spot: fsck at `[712,94–776,178]`, the left side, no overlap;
+    - neighbour at (470, 24): right side `[984,94–1048,178]`;
+    - neighbours on both sides: under the dock `[848,178–912,262]`, no overlap;
+    - dock at the right screen edge: left side.
+  - **Files:** `widgets/fsck/main.js` (`dockSpot()`).
+- **Review (2026-11-27):**
+  - Code (`widgets/fsck/main.js` `dockSpot()`):
+    - right side, then left; a side counts only if fsck's 64×80 box stays on screen and overlaps no
+      non-expanded widget;
+    - otherwise "under the dock" at `{x: dock centre, y: dock bottom + H + 4}`.
+    - `sitOnDock()` re-runs on `layout`, so fsck moves when a neighbour arrives or leaves.
+  - **Live (isolated instance, port 47871), dock at (770, 24), probe widgets 260×180, 12 s settle each:**
+    - neighbour at (1008, 24) → fsck at `[712,94–776,178]` (left), no overlap;
+    - neighbour at (470, 24) → `[984,94–1048,178]` (right), no overlap;
+    - neighbours on both sides → under the dock `[848,178–912,262]`, no overlap;
+    - neighbours on both sides plus a widget at (770, 200) right under the dock → still `[848,178–912,262]`,
+      **overlapping that widget**. The fallback spot is never checked.
+  - **Required change:**
+    1. Run the same `free()` test on the "under the dock" spot. If it's taken too, try another free spot
+       (further down, or the nearest gap along the dock's bottom edge), or fall back to a place that covers
+       nothing, e.g. sleeping inside the dock. The acceptance says fsck never covers another widget's content
+       while docked.
+- **Dev notes, review fix (2026-11-28):**
+  - **Must-fix:** `dockSpot()` now runs the same `free()` test on every candidate, in order: right side, left side,
+    under the dock (centre, left end, right end). `free()` also requires the spot to be above the screen bottom. If none
+    is free, fsck sleeps inside its own dock (bottom-right corner, standing on the dock's bottom edge), so it never
+    covers another widget.
+  - **Verified** (dev instance, dock at (770, 24), dev widgets 260×180, alignment inspector off, 12 s settle):
+    - neighbours on both sides → under the dock `[848,178–912,262]`, no overlap;
+    - neighbours on both sides plus a widget at (770, 200) right under the dock (the reviewer's case) → inside the dock
+      `[922,92–986,176]`, no overlap with any other widget;
+    - neighbours on both sides plus a widget at (560, 200), which covers the left end but not the centre → under the
+      dock's centre, no overlap.
+    - The earlier cases (right side taken → left; left taken → right) are unchanged.
+  - **Files:** `widgets/fsck/main.js` (`dockSpot()`).
+- **Review, round 4 (2026-11-28):**
+  - Code (`widgets/fsck/main.js` `dockSpot()`): every candidate (right, left, under the dock at centre / left end /
+    right end) goes through the same `free()` test (on screen, above the screen bottom, no overlap with any other
+    non-expanded widget); the last resort is inside fsck's own dock, which is excluded from `others`.
+  - Live (isolated instance from the snapshot, port 47873, dock at (1058, 24), alignment inspector off, 12 s settle):
+    - widgets on both sides → under the dock's centre `[1136,178–1200,262]`, no overlap;
+    - plus the clock right under the dock (the round-3 case) → inside the dock `[1210,92–1274,176]`, no overlap with
+      any other widget.
+  - Note (non-blocking): inside the dock fsck stands over the right-hand value column of its own status list (the
+    LAST EXIT … OPEN TICKETS numbers are partly covered, seen in a snapshot). It's the last resort and only covers
+    its own widget, so acceptable.
+  - Verdict: Ready for QA.
 - **History:**
   - 2026-11-26 · QA (DeskSprite) · Open · filed from the DeskSprite exploratory session
+  - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
+  - 2026-11-27 · Reviewer · In Progress · sides chosen correctly and recomputed on layout; must-fix: the under-the-dock fallback isn't checked and overlapped a widget below in a live test
+  - 2026-11-28 · Dev · In Review · review fix: every fallback spot is checked; inside the dock when all are taken
+  - 2026-11-28 · Reviewer · Ready for QA · round 4: every fallback spot checked; inside the dock when all are taken, verified live
 
 ## WS-21 · `ctx.host.open` needs no permission and opens any path (a .desktop file or script may launch)
-- **Type:** Bug (security) · **Severity:** Medium · **Status:** Open · **Reporter:** Reviewer (via WS-1), filed by Dev
+- **Type:** Bug (security) · **Severity:** Medium · **Status:** In Progress · **Reporter:** Reviewer (via WS-1), filed by Dev
 - **Observation:** `open` (`widgetsystem/server.py`) passes any string to `xdg-open`. On a `.desktop` file, a script
   or an executable, xdg-open may launch it, which is the same as `run` without the `shell` permission. The Navigator
   uses `open` for a repo URL and its own "Open folder" (a local path).
 - **Acceptance:** `ctx.host.open` accepts only http(s) URLs (and mailto:); local paths need a permission or go
   through a shell-only route that the Navigator uses for folders. WIDGET_API's table says so.
+- **Dev notes (2026-11-27):**
+  - **Fix (`widgetsystem/server.py`, `open` route):** accepts `http(s)://` and `mailto:` links, and existing folders (an
+    absolute path or a `file://` URL to a directory: the Navigator's "Open folder"). Anything else raises
+    `PermissionError: open: only http(s) and mailto: links, or a folder`. A folder can't launch anything, so no new
+    permission is needed. This replaces round 1's `-` guard.
+  - **Docs:** WIDGET_API §Host services `open(url)` row updated.
+  - **Verified:** new `test_open_refuses_files` in `tests/test_permissions.py` refuses a `.desktop` file (path and
+    `file://`), `/bin/true`, `javascript:`, `-x`, a relative path and `smb://`. All 9 tests pass. Allowed values aren't
+    exercised, because they would really open a browser or file manager.
+  - **Files:** `widgetsystem/server.py` (`open` branch of `App.api`), `docs/WIDGET_API.md` (`open` row),
+    `tests/test_permissions.py` (`test_open_refuses_files`).
+- **Review (2026-11-27):**
+  - What's right:
+    - the allowed schemes are lowercased by `urlparse`, so `HTTP://` works and `FILE:///…` is refused;
+    - custom scheme handlers (`smb:`, `steam:`, `javascript:` …) are refused;
+    - `-x` and relative paths are refused;
+    - a folder must be absolute and `isdir`, so a symlink to a directory is fine: gio reports
+      `inode/directory` whatever its name;
+    - `%00` raises inside `isdir` and nothing opens.
+  - `python3 tests/test_permissions.py` passes 9/9. The WIDGET_API `open` row matches.
+  - **Bypass (must-fix): the check and the `xdg-open` argument differ.** For `file://` URLs the server checks
+    `unquote(url[7:])` as a path, but passes the raw `url` to `xdg-open`. gio parses `#` and `?` in a `file:`
+    URI as fragment and query.
+    - Reproduced with plain text files in a temp dir: a directory `d#` next to a file `d`, and `q?x` next to
+      `q`.
+    - The server's check (`isabs` and `isdir` of the decoded path) passes `file://…/d#` and `file://…/q?x`, but
+      `gio info` on the same URLs resolves to the regular files `d` and `q` (`standard::type 1`).
+    - So `file://<dir>/evil.desktop#` opens `evil.desktop` whenever a directory `evil.desktop#` exists beside
+      it.
+    - A widget can't create such a pair through the documented APIs (storage names are sanitized), and the
+      shared page already allows more (WS-1 docs). But it is a check-vs-use gap in a security fix, and the fix
+      is one line.
+  - **Required change:**
+    1. Validate exactly what gets opened. For the folder branch, pass `os.path.realpath(folder)` (the decoded
+       path) to `xdg-open`, not the `file://` URL. A plain path with `#` is opened as that directory. Add
+       `d#`/`q?x`-style cases to `test_open_refuses_files`, or a check that the opened argument is the resolved
+       directory.
+  - Observation (non-blocking): `mailto:` passes through untouched. Some mail clients have honoured
+    `?attach=<local file>` in the past (an exfiltration risk if the user sends without looking). Consider
+    dropping query parameters other than `subject`/`body`, or refusing `attach`.
+- **Dev notes, review fixes (2026-11-28):**
+  - **Must-fix (check vs use):** the new `_open_target()` (`widgetsystem/server.py`) returns exactly what goes to
+    xdg-open.
+    - Folders are passed as `os.path.realpath()` of the checked path, as a plain path, never the `file://` URL.
+    - A `file://` URL with a host (other than `localhost`), a query or a fragment, or a raw `?`/`#` anywhere, is
+      refused. Percent-encoded `%23`/`%3F` decode to literal characters of the path, which is then checked and passed
+      as a plain path.
+    - Symlinks resolve to their target before the `isdir` check: a link to a folder opens the folder, a link to a file
+      is refused. A NUL or other bad path is refused.
+    - `http(s)` needs a host and passes unchanged.
+    - **mailto (the observation):** only `to`, `cc`, `bcc`, `subject` and `body` are allowed. `attach`, `attachment`
+      and any other parameter are refused, in any case. WIDGET_API's `open` row says so.
+  - **Verified:**
+    - `gio info` on `file://…/d#` resolves to the file `d` (type 1), and on the plain path `…/d#` to the folder (type 2),
+      so passing the path is right.
+    - `tests/test_permissions.py`: 10/10.
+      - `test_open_refuses_files` adds `d#`/`d` and `q?x`/`q` pairs, `%23` with a trailing `#`, `file://host/…`,
+        `%00`, a symlink to a file, `http:/no-host` and two mailto attach variants. Every refusal also checks that
+        xdg-open was never called.
+      - The new `test_open_passes_exactly_the_checked_target` patches `Popen` and checks the exact argument: a plain
+        path with `#`, `%23` → the `d#` folder's realpath, `file://localhost/…`, a symlink to a folder → its target,
+        and web/mail links unchanged.
+  - **Files:** `widgetsystem/server.py` (`MAILTO_PARAMS` + `_open_target()` above `themes_list()`; the `open` branch in
+    `App.api` now one call), `tests/test_permissions.py` (`open_calls` helper, `test_open_refuses_files`,
+    `test_open_passes_exactly_the_checked_target`), `docs/WIDGET_API.md` (`open` row).
+- **Review, round 4 (2026-11-28):**
+  - What's right:
+    - the folder branch now passes the realpath that was checked, as a plain path. `d#`/`q?x`, `%23`, `%2F`, double
+      encoding (`%252F` decodes once, to a name that doesn't exist), `%00`, `/x/sub/../file`, a symlink to a file and
+      `-/…` are all refused or resolve to the checked folder. A plain absolute path goes to `gio open` as a path
+      (`g_file_new_for_commandline_arg` checks "absolute" before "has a scheme"), so `#`, `?`, `%` and `:` in it are
+      literal;
+    - a leading `-` can't reach xdg-open: folders are absolute realpaths, links start with their scheme;
+    - mailto `attach`/`ATTACH`/`%61ttach`/a bare `attach` key are refused; folders holding `.desktop` files only open
+      the file manager.
+    - `python3 tests/test_permissions.py` from the snapshot: 10/10. The tests do patch `Popen` and assert the exact
+      argument (or none), so they test what they claim, for the cases they list.
+  - **Bypass 1 (must-fix): whitespace and control characters make "http" a local path.** `urlparse` (Python 3.12)
+    strips leading C0/space and deletes `\t\r\n` anywhere before parsing, but `_open_target` returns the raw string.
+    - `" http://x/../../evil.desktop"`, `"\thttp://…"`, `"ht\ttp://…"`, `"h\nttp://…"` and `"\x0chttp://…"` all
+      parse as http with a host and go to xdg-open unchanged (checked by calling `_open_target`).
+    - xdg-open 1.1.3 passes the argument to `gio open` as is. gio sees no valid scheme, so it takes the string as a
+      path relative to the host's cwd and folds `..` lexically. `gio info " http://x/../../evil.desktop"` resolved
+      to the regular file `evil.desktop` (`application/x-desktop`), and `" http://x/../../../../../../../../../etc/hostname"`
+      to `/etc/hostname`.
+    - So any file on disk can be opened again, which is exactly what this ticket closes. Same class as round 3's
+      must-fix (check one string, use another).
+  - **Bypass 2 (must-fix): the mailto filter ignores the fragment.** `mailto:a@x?subject=hi#&attach=/etc/passwd`
+    and `mailto:a@x#?attach=/etc/passwd` pass (`u.query` stops at `#`) and reach the mail client unchanged. A
+    client that splits the raw string on `?` and `&` without treating `#` as a fragment would see `attach`. The
+    default handler here is Firefox, so not exploitable on this machine, but WIDGET_API now promises "only to, cc,
+    bcc, subject, body".
+  - **Required changes:**
+    1. Refuse any URL with a character ≤ U+0020 or U+007F anywhere (spaces in links and mail fields are `%20`
+       anyway), or return `urlunsplit(urlsplit(url))` for http(s)/mailto so the opened string is the parsed one.
+       Refusing is simpler and also covers newlines in folder paths (xdg-open's generic route `grep`s and `sed`s
+       the argument line by line).
+    2. Refuse mailto links with a fragment (`u.fragment` or a raw `#`).
+    3. Add these to `test_open_refuses_files`: `" http://x/../../…"`, `"\thttp://…"`, `"ht\ttp://…"`, a `\n`
+       inside a mailto body, and both `#` mailto variants.
+  - Notes (non-blocking):
+    - `file:sub` and `file:` are accepted and open a folder relative to the host's cwd. Harmless (still a folder,
+      passed as an absolute realpath) but contradicts "relative paths are refused"; refusing a non-absolute
+      `u.path` would be tidier.
+    - `FILE://LOCALHOST/…` is refused (the netloc compare is case-sensitive). Safe side.
+    - Check-then-open is still a race (a folder swapped for a file between `isdir` and gio). Needs a writer on the
+      filesystem, which only `shell` grants, so acceptable.
+    - http(s) always goes to the default browser (`x-scheme-handler/http`); no local handler route found.
 - **History:**
   - 2026-11-26 · Dev · Open · filed from the WS-1 review
+  - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
+  - 2026-11-27 · Reviewer · In Progress · must-fix: the check validates the decoded path but xdg-open gets the raw URL; '#'/'?' in a file:// URL makes gio open a file next to a validated folder
+  - 2026-11-28 · Dev · In Review · review fixes: xdg-open gets the checked folder's realpath; '#'/'?'/host refused; mailto params limited; tests 10/10
+  - 2026-11-28 · Reviewer · In Progress · round 4: " http://x/../../file" (leading space/tab/newline) parses as http but gio opens it as a local file; mailto '#' skips the attach filter
 
 ## WS-22 · `track()` keeps a cleanup entry for every timer or loop ever started
-- **Type:** Bug (memory) · **Severity:** Low · **Status:** Open · **Reporter:** Reviewer (via WS-1), filed by Dev
+- **Type:** Bug (memory) · **Severity:** Low · **Status:** Accepted · **Reporter:** Reviewer (via WS-1), filed by Dev
 - **Observation:** `ctx.every`/`ctx.after`/`ctx.raf` push their stop function into `inst.disposers` and never
   remove it when the timer fires or is stopped. Mochi starts a `ctx.raf` loop per trip and a `ctx.after` per squash
   and blink, so the list grows by thousands of entries over a long session (until the next remount). This existed
   before round 1.
 - **Acceptance:** finished or stopped timers/loops drop their disposer (e.g. a Set, deleted on stop or fire); the
   list stays bounded over a long Mochi run.
+- **Dev notes (2026-11-27):**
+  - **Fix (`shell/runtime.js` `makeCtx`):** `track()` wraps each cleanup in an entry that removes itself from
+    `inst.disposers` when called (`untrack`). `ctx.after` untracks its entry when it fires. `ctx.every`/`ctx.raf`
+    stop functions remove theirs when the widget stops them. `unmount()` swaps the list out before running it, so the
+    self-removal can't disturb that loop.
+  - **Verified:** Mochi's `disposers.length` was 4 at start and 4 after 40 jumps (each jump starts a loop and several
+    `ctx.after` squash/blink timers; before, it grew with every one).
+  - **Files:** `shell/runtime.js` (`untrack`/`track` in `makeCtx`, `ctx.after`, `Instance.unmount()` swap).
+- **Review (2026-11-27):**
+  - Code (`shell/runtime.js` `makeCtx`):
+    - `track()` wraps each cleanup in an entry that untracks itself and then stops.
+    - `ctx.after` untracks its entry before running the callback. `cancel` is already initialised then, because
+      the callback is async.
+    - `ctx.every`/`ctx.raf` stop functions remove their entry.
+    - `unmount()` swaps `disposers` out before running them, so each entry's `untrack` hits the new empty list:
+      no splice during iteration, and every cleanup runs exactly once.
+    - A stop function called again after unmount, or twice, is harmless (`clearTimeout`/`clearInterval`/loop
+      park are idempotent).
+    - Leftover code from an earlier mount that starts timers lands in the current mount's list, so the next
+      unmount clears it.
+  - **Live (isolated instance, port 47871):** Mochi's `disposers.length` was 4 before and 4 after 30
+    double-click jumps plus 30 `ctx.after(10)` and 30 started-and-stopped `ctx.every`. After a remount it was 5
+    (that mount's live timers), not growing.
+  - Verdict: Ready for QA.
+- **QA, round 3 (2026-11-27):**
+  - Frozen snapshot, isolated instance, Mochi alone (hour pinned to 14:00). `inst.disposers.length`:
+    - at start: 5;
+    - after 40 double-click jumps (each starts a loop and squash/blink `ctx.after` timers): 4;
+    - after 10 × (`feed` + `say`): 4;
+    - right after starting 30 × (`ctx.after(10)`, a started-and-stopped `ctx.every`, a started-and-stopped
+      `ctx.raf`): 34. The 30 pending `after` timers are still tracked, as they should be;
+    - 1 s later, with those timers fired: 4;
+    - after a remount: 4.
+  - The count stays flat under churn; only live timers are listed. The 300 s steady-state run under WS-19 ends at
+    the same flat count (see the round-3 perf notes).
 - **History:**
   - 2026-11-26 · Dev · Open · filed from the WS-1 review
+  - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
+  - 2026-11-27 · Reviewer · Ready for QA · self-removing track entries; after untracks on fire; unmount swap prevents double-runs; list flat at 4 after 30 jumps + timer churn
+  - 2026-11-27 · QA · Accepted · disposers flat at 4–5 after 40 jumps, feed/say churn and 30 started/stopped timers; pending afters drop when they fire; 4 after remount
 
 ## WS-23 · Every frame the widget layer paints costs ≈0.9 % of a core and ≈0.5 points of iGPU, whatever its size
 - **Type:** Performance · **Severity:** Medium · **Status:** Open · **Reporter:** perf engineer
@@ -1040,7 +2020,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-26 · perf engineer · Open · filed from the floor experiments (`docs/PERFORMANCE.md`)
 
 ## WS-24 · Navigator Browse shows only 2 widgets and its search can't find built-ins like the clock
-- **Type:** UX · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM)
+- **Type:** UX · **Severity:** Medium · **Status:** Ready for QA · **Reporter:** user (via PM)
 - **Observation (user, 2026-11-27):** in ✦ → Navigator…, *Installed* search finds the clock, but *Browse* lists only
   2 widgets in total (CyberTasks, DeskSprite: the contents of `registry/index.json`), and searching "clock" there
   finds nothing. To a user, Browse looks broken or empty.
@@ -1050,11 +2030,51 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     Installed tab when a search matches only installed widgets.
   - An empty result says why ("No community widget matches 'clock'. The Clock is built in: Installed tab").
   - Browse explains briefly where its list comes from and how to submit a widget (link to docs/NAVIGATOR.md).
+- **Dev notes (2026-11-28):**
+  - **Root cause:** Browse listed only `inIndex` entries (the community index: CyberTasks, DeskSprite). The server
+    already returns built-in and installed widgets in the same list (`_merged`, `inIndex: false`), but only the
+    Installed tab showed them.
+  - **Fix (`shell/lib/navigator.js`):**
+    - `visibleOn('browse')` = index ∪ installed. Local widgets appear with their existing status chip (Built-in /
+      Installed / Dev folder) and "＋ Add to desktop" instead of Install.
+    - A one-line intro at the top of Browse: "Community widgets from the WidgetSystem index, plus the ones already on
+      this computer. Publish yours ↗" (opens docs/NAVIGATOR.md on GitHub through `open`).
+    - Empty results say why: Browse → "No widget matches “q”, in the index or on this computer."; Installed with
+      matches elsewhere → "Nothing installed matches “q”. Browse has N match(es)."
+    - The empty detail pane counts only index entries.
+  - **Verified** (dev instance):
+    - Browse tab count 9: Boom, Clock [Built-in], Clock (HEAD) [Dev folder], CyberTasks, Hello, Mochi, System, fsck,
+      DeskSprite [Coming soon].
+    - Browse "clock" → Clock [Built-in] + Clock (HEAD), both with "＋ Add to desktop".
+    - Browse "zzz" → the "no widget matches" line.
+    - Installed "desksprite" → "Nothing installed matches “desksprite”. Browse has 1 match."
+  - **Files:** `shell/lib/navigator.js` (`visibleOn`, `NAV_DOCS`, `filtered`/`filteredOn`, `renderBody()` intro and
+    `none()`, `details()` count), `shell/navigator.css` (`.ws-nav-intro`).
+- **Review, round 4 (2026-11-28):**
+  - Code (`shell/lib/navigator.js`): Browse = `inIndex || installed`; the intro link opens an `https://` URL through
+    `open` (still allowed after WS-21); `none()` and the intro go through `h()`; the server's `_merged` keeps one
+    entry per id (index first, then local widgets not in it), and `_parse_index` drops duplicate index ids.
+  - Live (isolated instance from the snapshot, port 47873), with a crafted index in the Navigator cache: an entry whose
+    name, description, author, icon and tag hold `<img onerror>`/`<b id>` markup, and an entry with the built-in id
+    `clock`:
+    - every field renders as literal text, no element is created and no handler runs (the `icon` isn't an
+      `https://` or `/w/` URL, so it's text too);
+    - `clock` appears once, with the Built-in chip and "＋ Add to desktop";
+    - Browse lists the index entry plus all local widgets (built-ins and dev folders) with their chips; searching
+      "clock" finds it; a no-match query shows "No widget matches “…”, in the index or on this computer." with the
+      query as text.
+  - Note (non-blocking, predates this ticket): for an id that is both in the index and local, the card shows the
+    index's name, description, author and repo (the crafted entry turned the built-in clock into "Clock from index"
+    by "idx", still with the Built-in chip). Browse now shows built-ins, so this is easier to hit. For
+    `source: builtin`, preferring the local manifest's fields would avoid a remote index relabelling them.
+  - Verdict: Ready for QA.
 - **History:**
   - 2026-11-27 · PM · Open · filed from the user's test
+  - 2026-11-28 · Dev · In Review · Browse lists index + local widgets with Built-in/Installed chips; empty results explained
+  - 2026-11-28 · Reviewer · Ready for QA · round 4: index and local merged without duplicates; remote names/descriptions render as text (crafted index checked live)
 
 ## WS-25 · Widgets panel: show how many copies of each widget are on the desktop, with + and × buttons
-- **Type:** Feature/UX · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM)
+- **Type:** Feature/UX · **Severity:** Medium · **Status:** Ready for QA · **Reporter:** user (via PM)
 - **Observation (user, 2026-11-27):** in the ✦ Widgets gallery, the Add button adds another copy every time, but
   there is no way to remove one from there, and no sign of how many are already on the desktop.
 - **Wanted:**
@@ -1064,11 +2084,68 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - Widgets that allow a single instance (`multiInstance: false`) show "On desktop" with × only.
   - Removing from the gallery asks for confirmation or offers undo, since the copy's storage is deleted.
 - **Note:** this is the first piece of the Widget Manager (turn widgets on/off, per-copy controls, cost per widget).
+- **Dev notes (2026-11-28):**
+  - **Built:** the ✦ Widgets panel (`ui.gallery`) shows each card's copies on the desktop, per variant where there are
+    variants.
+    - No copies: the Add button as before.
+    - Copies: `× N +`. + adds another; × removes the **newest** copy (the shell's instance map keeps the order copies
+      were added, and boot restores it from layout.json).
+    - If that copy has saved per-copy data (its `i-<id>` storage isn't empty), the card first asks inline: "Its saved
+      data goes too. Keep / Remove". Removal goes through `Instance.close()`, which deletes that storage.
+    - `multiInstance: false` widgets (fsck) show "On desktop ×" (no +).
+    - Cards re-render after each action; the panel stays open.
+  - **Verified** (dev instance, 2 Mochis on the desktop):
+    - Mochi showed `× 2 +`. × asked (both had saved stats); Keep kept both; × → Remove removed the newest
+      (`pet-q3w8u`; `pet-clst6` stayed); + brought it back to 2.
+    - fsck: Add → "On desktop ×"; × removed it without asking (fsck keeps its data widget-wide, not per copy) → Add.
+    - Snapshot in Night Cron looks right.
+  - **Performance:** UI only, built when the panel opens; nothing runs while it's closed, so no idle cost.
+  - **Files:**
+    - `shell/lib/ui.js`: `gallery()` rewritten with `opts.count`/`remove`/`hasData`, `controls()` and `card()`.
+    - `shell/shell.css`: `.ws-count-row`, `.ws-count`, `.ws-count-btn`, `.ws-count-on`/`.ws-count-ask`.
+    - `shell/runtime.js`: `copiesOf`/`newestCopy` + `openGallery()` options.
+  - **Next pieces of the Widget Manager (sketch, not built):**
+    - **Enable/disable a widget without deleting its copies.** A per-widget `disabled` list in config.json.
+      - Disabled widgets' instances stay in layout.json but aren't mounted, rendered like WS-5 placeholders but
+        collapsed: hidden from the desktop, listed in the panel as "Off (N copies)" with a switch.
+      - Turning a widget off unmounts its copies (no timers, no paints); turning it on mounts them where they were.
+      - It needs a `widget.disable`/`enable` config key and a `disabled` flag in the registry's public list.
+    - **Installed list with Update/Remove.** A second tab in the panel ("Installed") reusing the Navigator's
+      `nav.index` data and actions (`nav.update`, `nav.remove`, the update-available badge).
+      - Per widget: source (built-in, installed, dev folder), version, copies on the desktop, Update when available,
+        Remove (not for built-ins; dev folders "Unregister").
+      - Remove would first offer to remove its copies (today `widget-removed` closes them).
+    - **Later:** a cost hint per widget (paints/s from the perf counters), so users can see what's expensive.
+- **Review, round 4 (2026-11-28):**
+  - Code (`shell/lib/ui.js` `gallery()`, `shell/runtime.js` `copiesOf`/`newestCopy`/`openGallery()`):
+    - names, descriptions and counts go through `h()` as text nodes; no `innerHTML`;
+    - × removes `copiesOf(...).at(-1)`. The instance map is only appended to (`addInstance`, boot in layout order)
+      and deleted from (`close()`), so "newest" survives a restart. Removal goes through `close()`, which deletes
+      `i-<id>` storage;
+    - `hasData` reads the copy's loaded store (`mount()` always loads `i-<id>`); `multiInstance: false` shows
+      "On desktop ×" (the registry defaults `multiInstance` to true, matching `addInstance`).
+  - Live (isolated instance from the snapshot, port 47873; panel buttons clicked through `widgetctl eval`, no real
+    input):
+    - 2 Mochis → `× 2 +`; × asked "Its saved data goes too."; Keep kept both; × → Remove closed the newest
+      (`pet-g1uqi`, the older `pet-z7482` stayed) and its `i-pet-g1uqi.json` is gone from disk;
+    - a dev widget with variants A/B: two `vary:a` → "Vary A × 2 +", "Vary B Add"; × on A removed the newer A only;
+      Add on B → B `× 1 +`, A unchanged;
+    - fsck: "On desktop ×";
+    - a dev widget named `<img src=x onerror=…>` with an HTML description renders as literal text; nothing ran.
+  - Notes (non-blocking):
+    - A copy of a widget with variants that has no `variant` (`widgetctl add vary`, or an old layout) is counted on
+      no card, so the panel can't show or remove it (seen live: `vary-9i8rk` invisible to the panel). Counting it on
+      the first variant's card would close the gap.
+    - The confirm is keyed to the card, not the copy: if another copy is added (e.g. by `widgetctl`) while
+      "Keep / Remove" is showing, Remove takes the newer one. Edge case.
+  - Verdict: Ready for QA.
 - **History:**
   - 2026-11-27 · PM · Open · filed from the user's test
+  - 2026-11-28 · Dev · In Review · counts with + and × in the Widgets panel; newest copy removed, asks if it has data; single-instance shows On desktop
+  - 2026-11-28 · Reviewer · Ready for QA · round 4: newest copy removed (storage deleted), confirm/keep, per-variant counts and text-only names verified live
 
 ## WS-26 · Mochi drops off its porch (or a nest) when it follows fsck, and when a high nest moves back down
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA
 - **Observation:**
   1. **Following fsck ignores ledges.** The "Mochi adores fsck" timer (`widgets/pet/main.js`, `ctx.every(4000)`)
      sets `pet.target = fx − 40` for any awake fsck within 300 px, without the surface bounds `decide()` uses. Mochi
@@ -1087,8 +2164,112 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - Following fsck keeps Mochi on its current surface (clamp the target like `decide()` does), or Mochi jumps down
     deliberately and comes back home later.
   - When the porch disappears, Mochi hops onto the nest (`goHome()`) instead of falling.
+- **Dev notes (2026-11-28):**
+  - **Fix (`widgets/pet/main.js`):**
+    1. **Following fsck:** the target is clamped to the surface Mochi stands on (`surfaceOf(pet.y)`, the same 14 px
+       margins as `decide()`), and Mochi follows only from the ground. It walks to the edge of its porch or nest and
+       watches fsck from there.
+    2. **The porch disappears:** `updatePlatforms` calls `goHome()` when Mochi stands on the porch (`pet.on ===
+       'porch'`) and the porch is gone because the nest moved back down, mirroring the WS-2 hop the other way.
+    3. **Found while testing 2:** the hop home landed on another widget in the way (fsck's dock between the porch and
+       the nest), and the WS-3 retries landed there again. While `homing`, the landing test now counts only the home
+       surface (porch or nest) and the floor (`support(x, y, only)`), so Mochi passes over other widgets on its way
+       home. This also helps Feed / Call home.
+  - **Verified** (dev instance, nest at (400, 24), porch x 620–700 at y 174, fsck dock at (560, 400)):
+    - Item 1: fsck kept awake ("Run fsck now" every 8 s) and within 300 px in 40 of 62 one-second samples. Mochi stayed
+      on the porch the whole time (max bottom 174) and walked to its left edge (x 634) to watch. QA saw a fall within
+      4–12 s.
+    - Item 2:
+      - nest moved from y 24 to 500 → Mochi on the nest at `[587, 500]` (before: the floor; then fsck's dock, before
+        fix 3);
+      - moved back up → Mochi on the porch `[661, 174]`;
+      - dragged down in 40 px steps every 120 ms → Mochi on the nest `[470, 504]`.
+  - **Performance:** no new drawing; only targets and landing changed.
+  - **Files:** `widgets/pet/main.js` (`updatePlatforms` porch-gone hop; `support()` `only` parameter; airborne landing
+    in `step()`; the fsck-follow timer's target clamp + `pet.ground`).
+- **Review (in progress, paused 2026-11-28):** not started. To do: the WS-26 hunks in `widgets/pet/main.js` (stay on
+  the surface while following fsck; while homing, land only on home or the floor); Feed, Call home and drag-drop;
+  WS-2/WS-3 behaviour (porch, head room, arc arriving while descending, food only on arrival).
 - **History:**
   - 2026-11-27 · QA · Open · filed during the WS-2/WS-3 re-test
+  - 2026-11-28 · Dev · In Review · fsck-follow stays on the current surface; porch gone → hop onto the nest; homing passes over other widgets
+  - 2026-11-28 · Reviewer · In Review (unchanged) · review paused before starting
+
+## WS-27 · Showing hidden widgets no longer fades them in (they pop in)
+- **Type:** Bug (cosmetic, regression from WS-4) · **Severity:** Low · **Status:** Ready for QA · **Reporter:** QA
+- **Observation:** since WS-4, hidden layers get `display: none` (`body.ws-asleep`) 300 ms after hiding. On show,
+  `toggleHidden()` removes `ws-asleep` and `ws-hidden` in the same instant. The layers come back from
+  `display: none` already at their final opacity, so the 0.25 s opacity transition never starts. Hiding still fades
+  out.
+- **Evidence (2026-11-27, frozen snapshot of the working tree, `#ws-desk` computed opacity sampled every 20 ms from
+  the same eval that toggles):**
+  - show: `[3 ms 1.00] [45 1.00] [86 1.00] … [413 1.00]`, no CSS transition running;
+  - hide: `[3 1.00] [44 0.76] [85 0.41] [125 0.20] [170 0.07] [217 0.01] [266 0.00]`, then `display: none`.
+- **Acceptance:**
+  - Show fades the layers in over ~0.25 s, as before WS-4. For example, remove `ws-asleep` first, force a style flush
+    (or wait a frame), then remove `ws-hidden`.
+  - WS-4 stays intact: 0 host paints while hidden.
+  - The fade-in costs only the transition's few frames.
+- **Dev notes (2026-11-28):**
+  - **Root cause:** `toggleHidden()` removed `ws-asleep` (the `display: none` from WS-4) and `ws-hidden` together. The
+    layers came back already at their final opacity, and the visible state had no transition of its own anyway.
+  - **Fix:**
+    - `shell/runtime.js` `toggleHidden()`: on show, it removes `ws-asleep` first, forces a style flush
+      (`getComputedStyle(desk).opacity`) while the layers are still at opacity 0, then removes `ws-hidden`.
+    - `shell/shell.css`: the visible state gets `transition: opacity .25s steps(4), visibility 0s`. The hidden
+      state's fade is `steps(4)` too (it was smooth: a paint per vsync).
+  - **Verified** (dev instance, stock layout: clock + sysmon + Mochi; `#ws-desk` opacity sampled every 20 ms from the
+    eval that starts the sampler, toggle sent right after):
+    - show: `0 … 0 → 0.25 (308 ms) → 0.5 → 0.75 → 1 (500 ms)`, a 4-step fade-in (QA saw `1.00` throughout);
+    - hide: `1 → 0.75 → 0.5 → 0.25 → 0`, then `display: none`.
+  - **Measured** (host paint counter; rAF available):
+    - hidden for 60 s: **0 paints** (2 of 2 runs), so WS-4 is intact;
+    - hiding (fade + asleep): 6 paints;
+    - showing: 20–23 paints in the first second. With the fade disabled it is 12–14 (everything re-renders after
+      `display: none`, and parked loops resume), so the fade itself costs ~6–9 paints, once per show.
+  - **Files:** `shell/runtime.js` (`toggleHidden()` show branch), `shell/shell.css` (the base transition rule for the
+    six layers and `steps(4)` in the `ws-hidden` rule).
+- **Review, round 4 (2026-11-28):**
+  - Code: on show, `toggleHidden()` drops `ws-asleep`, flushes style while `ws-hidden` still holds opacity 0, then
+    drops `ws-hidden`; the base rule gives the visible state its own stepped transition. A show within 300 ms of
+    hiding (not asleep yet) just reverses the running fade; `asleepTimer` is cleared either way.
+  - Live (isolated instance from the snapshot, port 47873, paint counter on via `WIDGETSYSTEM_PERF_FRAMES`;
+    `#ws-desk` sampled every 20 ms):
+    - show: `0 (display none) → 0 (block) → 0.25 → 0.5 → 0.75 → 1` over ~300 ms, a 4-step fade-in;
+    - hide: `1 → 0.75 → 0.5 → 0.25 → 0`, then `display: none`;
+    - hidden for 30 s and again for 20 s: **0 paints** both times (WS-4 holds); showing: 24 paints in the first
+      second (clock, sysmon, Mochi, fsck), in line with the dev's 20–23.
+  - Verdict: Ready for QA.
+- **History:**
+  - 2026-11-27 · QA · Open · filed during the WS-4 round-3 re-test
+  - 2026-11-28 · Dev · In Review · fade-in on show restored (stepped); 0 paints while hidden kept
+  - 2026-11-28 · Reviewer · Ready for QA · round 4: 4-step fade-in on show and 0 paints while hidden verified live
+
+## WS-28 · Clicks within ~35 px of a moving creature no longer reach the desktop (32 px region grid)
+- **Type:** Bug (UX) · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Observation:** since WS-19, `updateRegion()` (`shell/runtime.js`) pads interactive overlays by 10 px and snaps
+  them outward to a 32 px grid. The input region around a creature is up to ~42 px wider than the creature on each
+  side; it was 10 px. Clicks in that band land on the widget layer (and do nothing) instead of the desktop. App
+  windows are unaffected because they sit above the layer, so this only hits desktop icons and the wallpaper next to
+  Mochi or other creatures.
+- **Evidence (2026-11-28, frozen snapshot, read from the window's X input shape, no input injected):**
+  - Mochi on the floor at x 898–954, y 995–1045 → input rect 864–992 × 960–1056 (128×96): 34 px left, 38 px right,
+    35 px above. 12 288 px² blocked for a 2 800 px² creature.
+  - On its nest: 19–21 px at the sides, 12 px above.
+- **Acceptance:**
+  - The band around a creature is at most ~20 px, e.g. a 16 px grid with the 10 px pad, or a smaller pad.
+  - Region updates stay rare: at most ~0.3/s for a walking Mochi (the cost is ≈0.4 % of a core per update/s, WS-19's
+    Dev notes).
+- **Dev notes (2026-11-28):** not started. Paused for the day before any change.
+  - **Next step:** in `shell/runtime.js` `updateRegion()` `addSnapped`, try `G = 16` (with the 10 px pad, the band is
+    at most ~26 px). If that's too wide, use a 6 px pad with `G = 16`.
+  - **Measure:** A/B of 32 vs 16 px with Mochi walking: region updates/s (fetch counter on `host.inputRegion`), web/host
+    CPU, rAF available.
+  - **Check:** the band from the X input shape (QA's method); acceptance is ≤ ~20 px and ≤ ~0.3 updates/s.
+  - Keep it in its own hunk: the `addSnapped` lines belong to WS-19's uncommitted region work.
+- **History:**
+  - 2026-11-28 · QA · Open · filed from the WS-19 round-3 re-test
+  - 2026-11-28 · Dev · Open · not started; plan noted
 
 ## Performance notes, round 1 (2026-11-25)
 
@@ -1121,7 +2302,7 @@ Columns are mean A vs mean B, % of one core; the last column is the paired A−B
 
 | scenario | cycles | web | host | Xwayland | gnome-shell | iGPU busy | host paints/s | web A−B |
 |---|---|---|---|---|---|---|---|---|
-| hidden Mochi vs empty layer (WS-4) | 8 × 15 s | 1.28 / 0.57 | 1.28 / 0.83 | 1.25 / 0.68 | 17.3 / 17.5 | 62.8 / 61.2 | 0.90 / 0 | +0.71 ±0.26 |
+| ~~hidden Mochi vs empty layer (WS-4)~~ **invalid: the hide failed, so this row is Mochi *shown*; see round 3** | 8 × 15 s | 1.28 / 0.57 | 1.28 / 0.83 | 1.25 / 0.68 | 17.3 / 17.5 | 62.8 / 61.2 | 0.90 / 0 | +0.71 ±0.26 |
 | Mochi shown vs empty layer (WS-2/3, WS-19 progress) | 6 × 10 s | 1.62 / 0.80 | 1.42 / 1.00 | 1.37 / 0.72 | 17.8 / 18.6 | 60.7 / 53.5 | 0.95 / 0 | +0.82 ±0.21 |
 | stock layout hidden vs shown | 4 × 10 s | 1.43 / 1.82 | 1.60 / 1.62 | 1.35 / 1.40 | 17.4 / 16.7 | 59.7 / 63.0 | 0.77 / 1.23 | −0.40 ±0.75 |
 
@@ -1137,4 +2318,34 @@ Columns are mean A vs mean B, % of one core; the last column is the paired A−B
   phases). The 19–107 W readings in the A/B (and one bogus 590 W) appear when `nvidia-smi` itself wakes the dGPU to
   P0 for a few seconds. They're a measurement artifact, not a cost of the widgets. Polling `nvidia-smi` every second
   can keep waking the GPU, so prefer reading the power state without waking it, or sample less often.
+
+## Performance notes, round 3 (2026-11-27 night and 2026-11-28, QA re-test of WS-4/7/8/9/12/16/19/22)
+
+Frozen snapshots of the working trees (WidgetSystem f12fe55 + diff; CyberTasks 6824218 + diff), isolated instance on
+port 47881, host paint counter on, hour pinned to 14:00 for Mochi. AB/BA alternation with a 3 s settle; values are %
+of one core, mean A / mean B, and the paired A−B with a 95 % CI. rAF availability was probed at the end of every
+sample, and **every sample had rAF** (the layer was never covered).
+
+| scenario | runs | web | host | host paints/s | page rAF calls/s | A−B (web / host) |
+|---|---|---|---|---|---|---|
+| hidden Mochi vs empty layer (WS-4, hide confirmed 8/8) | 8 × 15 s | 0.95 / 0.84 | 0.93 / 0.94 | 0 / 0 | 0 / 0 | +0.11 ±0.07 / −0.01 ±0.08 |
+| stock layout hidden, `say`/`feed`/`jump` sent (WS-4) | 60 s | – | – | **0 paints in 60 s** | – | – |
+| Mochi alone hidden, `say`/`feed`/`jump` sent (WS-4) | 60 s | – | – | **0 paints in 60 s** | – | – |
+| shown Mochi vs empty (WS-19, 11-27 snapshot) | 8 × 15 s | 1.63 / 0.82 | 1.38 / 0.91 | 0.58 / 0 | 0.72 / 0 | +0.81 ±0.14 / +0.47 ±0.11 |
+| shown Mochi vs empty (WS-19, 11-28 snapshot) | 8 × 15 s | 1.55 / 0.74 | 1.33 / 0.91 | 0.56 / 0 | 0.71 / 0 | +0.81 ±0.27 / +0.42 ±0.14 |
+| shown Mochi steady state (WS-19) | 5 × 300 s | 1.40–1.83 | 1.53–1.99 | **0.76–1.19** (mean ≈ 0.93) | 1.8–2.6 | – |
+| asleep Mochi (WS-19) | 120 s | 1.21 | 1.18 | 0.49 | **0** | – |
+| asleep Mochi vs empty (WS-19) | 6 × 15 s | 1.38 / 0.70 | 1.14 / 0.87 | 0.62 / 0 | 0.05 / 0 | +0.68 ±0.27 / +0.27 ±0.22 |
+| asleep Mochi vs empty (WS-19, 11-27 snapshot) | 6 × 15 s | 1.87 / 0.87 | 1.60 / 1.02 | 0.75 / 0 | 0.52 / 0 | +1.00 ±0.36 / +0.58 ±0.21 |
+
+- **Desktop:** busy. Other agents' WidgetSystem instances (port 47852 and others) and, on 11-28, the user's own
+  instance were running; background 0.9–3.7 cores (11-27) and 1.3–1.9 cores (11-28). Xwayland ran at 6–17 % with
+  nothing of ours changing, so its A−B (±4–5 points) and gnome-shell's are not evidence this round. Instance CPU,
+  paint counts and rAF counts are.
+- **Correction:** the round-2 row "hidden Mochi vs empty layer" measured Mochi *shown*: the hide call failed
+  (shell quoting). Round 3's scripts log `hidden = true` after every hide.
+- **Mochi's steady-state paints by source** (300 s, 228 paints): walking/jumping 172 frames (≈75 %), blinks 56
+  frames (≈25 %). A sleeping Mochi paints 0.5/s from the "z" stepping every 2 s.
+- **Not measured this round:** CyberTasks (WS-7/8/16), the fsck dock (WS-9) and the ✦ menu (WS-12). These change
+  only on user action, so they have no ongoing cost.
 
