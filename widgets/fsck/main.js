@@ -40,7 +40,7 @@ export function mount(ctx) {
     <div class="row"><span>FIXED TODAY</span><b class="fixed"></b></div>
     <div class="row link" title="Show lost+found"><span>LOST+FOUND</span><b class="lost"></b></div>
     <div class="row"><span>OPEN TICKETS</span><b class="open"></b></div>
-    <div class="foot">cosmetic daemon · touches no files</div>
+    <div class="foot">cosmetic · touches no files</div>
   </div>`;
   const $ = (s) => ctx.root.querySelector(s);
   $('.link').onclick = () => say(stats.lost.length ? 'lost+found: ' + stats.lost.slice(0, 4).map((l) => l.label).join(', ') : 'lost+found is empty. Suspicious.', { force: true, duration: 5000 });
@@ -187,8 +187,9 @@ export function mount(ctx) {
     const fmt = (t) => new Date(t).toTimeString().slice(0, 5);
     const status = stopped ? 'stopped (SIGSTOP)' : awake ? 'active (running)' : 'active (sleeping)';
     const set = (sel, v) => { const n = $(sel); if (n.textContent !== String(v)) n.textContent = v; };
-    set('.st', `fsck.service · ${status}`);
-    $('.led').className = 'led ' + (stopped ? 'off' : look.led);
+    set('.st', status);   // the frame title already says fsck.service (WS-9: the long line was cut off)
+    const led = 'led ' + (stopped ? 'off' : look.led);
+    if ($('.led').className !== led) $('.led').className = led;
     set('.next', stopped ? '—' : nextRunAt ? fmt(nextRunAt) : '—');
     set('.exit', String(stats.lastExit));
     set('.fixed', String(stats.fixed[dayKey()] || 0));
