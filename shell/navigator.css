@@ -51,6 +51,7 @@
 .ws-nav-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; }
 .ws-nav-list { overflow: auto; padding: 12px 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
 .ws-nav-none { padding: 40px 10px; text-align: center; color: var(--ws-fg-muted); }
+.ws-nav-intro { font-size: 12px; color: var(--ws-fg-muted); padding: 0 2px 2px; }
 
 .ws-nav-card {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; align-items: start;

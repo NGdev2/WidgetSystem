@@ -88,11 +88,15 @@ async function load(refresh, quiet = false) {
 }
 
 const byId = (id) => st.data?.find((w) => w.id === id);
-const visibleOn = (tab) => (st.data || []).filter((w) => (tab === 'installed' ? w.installed : w.inIndex));
+// Browse shows the community index plus everything already on this computer (built-ins, installed, dev folders),
+// so searching there finds the clock too (WS-24). Installed ones carry their status chip and Add buttons.
+const visibleOn = (tab) => (st.data || []).filter((w) => (tab === 'installed' ? w.installed : w.inIndex || w.installed));
+const NAV_DOCS = 'https://github.com/NGdev2/WidgetSystem/blob/main/docs/NAVIGATOR.md';
 
-function filtered() {
+function filtered() { return filteredOn(st.tab); }
+function filteredOn(tab) {
   const q = st.q.trim().toLowerCase();
-  return visibleOn(st.tab)
+  return visibleOn(tab)
     .filter((w) => !q || [w.name, w.id, w.description, w.author, ...(w.tags || [])].join(' ').toLowerCase().includes(q))
     .sort((a, b) => (a.private - b.private) || a.name.localeCompare(b.name));
 }
@@ -266,7 +270,7 @@ function confirmBox(w) {
 
 function details(w) {
   if (!w) {
-    const n = visibleOn('browse').filter((x) => !x.private).length;
+    const n = (st.data || []).filter((x) => x.inIndex && !x.private).length;
     return h('div', { class: 'ws-nav-empty' },
       h('div', { class: 'big' }, '⬢'),
       h('p', {}, st.data ? `${n} widget${n === 1 ? '' : 's'} in the index. Select one to see details.` : 'Loading the widget index…'),
@@ -311,9 +315,19 @@ function renderBody() {
   const items = filtered();
   if (!st.sel && items.length) st.sel = items[0].id;
   const scroll = parts.list.scrollTop;
-  parts.list.replaceChildren(...(items.length ? items.map(card) : [h('div', { class: 'ws-nav-none' },
-    !st.data ? (st.loadError ? 'Couldn’t load the index.' : 'Loading…')
-      : st.q ? `Nothing matches “${st.q}”.` : st.tab === 'installed' ? 'Nothing installed yet. Open Browse.' : 'The index is empty.')]));
+  const none = () => {
+    if (!st.data) return st.loadError ? 'Couldn’t load the index.' : 'Loading…';
+    if (!st.q) return st.tab === 'installed' ? 'Nothing installed yet. Open Browse.' : 'The index is empty.';
+    if (st.tab === 'installed') {
+      const n = filteredOn('browse').length;
+      return n ? `Nothing installed matches “${st.q}”. Browse has ${n} match${n === 1 ? '' : 'es'}.` : `Nothing matches “${st.q}”.`;
+    }
+    return `No widget matches “${st.q}”, in the index or on this computer.`;
+  };
+  const intro = st.tab === 'browse' && st.data ? h('div', { class: 'ws-nav-intro' },
+    'Community widgets from the WidgetSystem index, plus the ones already on this computer. ',
+    h('button', { class: 'ws-nav-link', onclick: () => call('open', { url: NAV_DOCS }) }, 'Publish yours ↗')) : null;
+  parts.list.replaceChildren(...[intro, ...(items.length ? items.map(card) : [h('div', { class: 'ws-nav-none' }, none())])].filter(Boolean));
   parts.list.scrollTop = scroll;
   parts.detail.replaceChildren(details(byId(st.sel)));
 }
