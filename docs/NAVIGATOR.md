@@ -6,7 +6,9 @@ widgets you have and the ones in the public index, and installs, updates and rem
 Open it from the **✦** menu (**Navigator…**) or with `widgetctl navigator`.
 
 - **Installed** lists every widget WidgetSystem found: built-ins, your installs, and dev folders.
-- **Browse** lists the public index. Widgets that aren't public yet show as *Coming soon*.
+- **Browse** lists the public index plus the widgets already on this computer (marked *Built-in*,
+  *Installed* or *Dev folder*, with **Add to desktop** instead of **Install**), so a search there finds
+  everything. Widgets that aren't public yet show as *Coming soon*.
 - Select a card to see its details: description, variants, permissions, repository and local
   path. **Add to desktop** has one button per variant (for example *Daily Jobs* and *Weekly Schedule*).
 - **↻** reloads the index and checks your git installs for updates.

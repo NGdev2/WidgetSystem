@@ -60,7 +60,9 @@ so your CSS cannot leak out and the page's CSS cannot leak in.
     "padding": 14,
     "overflow": "hidden",        // "visible" lets your content draw outside the box
     "tint": null,                // CSS color to override the glass tint
-    "controls": true             // false hides the host's hover buttons (custom-chrome widgets)
+    "controls": true,            // false hides the host's hover buttons (custom-chrome widgets)
+    "dragAnywhere": true,        // false: dragging only by the title bar / data-ws-drag (widgets with their own drag-and-drop)
+    "tearable": true             // false: characters never tear this widget when it's full screen (see ctx.frame.setTearable)
   },
 
   "variants": [                  // optional: several gallery entries from one folder
@@ -140,14 +142,17 @@ the log (see §6).
 | `ctx.frame.setTitle(text)` / `ctx.frame.showTitle(bool)` | |
 | `ctx.frame.setStyle({look, border, shadow, radius, padding, tint, overflow, showTitle})` | partial update |
 | `ctx.frame.getStyle()` | |
-| `ctx.frame.resize(w, h)` / `ctx.frame.moveTo(x, y)` / `ctx.frame.getRect()` | window coordinates, CSS px |
+| `ctx.frame.resize(w, h)` / `ctx.frame.moveTo(x, y)` / `ctx.frame.getRect()` | window coordinates, CSS px. After a resize the host keeps the whole frame on screen (it moves left/up when it would stick out, and back once it fits again), and sends `move` if it moved |
 | `ctx.frame.expand()` / `.collapse()` / `.toggleExpand()` / `.isExpanded()` | full screen and back. Only one widget is expanded at a time; it gets keyboard focus, and the host shows an "Exit full screen" pill |
 | `ctx.frame.close()` | remove this instance |
 | `ctx.menu.add({label, action, icon?})` | add items to the right-click menu. Returns a remove function |
 
-Dragging: by the title bar, with **Ctrl+drag** anywhere, from any element inside your
-widget that has the `data-ws-drag` attribute (buttons, inputs, links and `[data-ws-nodrag]`
-elements inside a handle stay clickable), or freely in edit mode.
+Dragging: from **any empty spot** of the widget (the drag starts after the pointer moves a few
+pixels, so clicks still work; buttons, inputs, links and `[data-ws-nodrag]` elements don't start
+one), by the title bar, with **Ctrl+drag** anywhere, from any element with the `data-ws-drag`
+attribute, or freely in edit mode. Widgets with their own drag-and-drop set
+`frame.dragAnywhere: false`. After a monitor or resolution change, frames that ended up out of
+reach are brought back on screen (and return to their spot when the bigger screen does).
 
 ### Events: `ctx.on(name, fn)` returns an `off()` function
 | event | payload |
@@ -161,7 +166,7 @@ elements inside a handle stay clickable), or freely in edit mode.
 | `layout` | `[{id, widget, rect, expanded}]` when any widget moves, resizes, appears or disappears |
 | `shared` | `{key}`: another instance of this widget wrote `ctx.shared[key]`. Re-read and re-render |
 | `editmode` | `{on}` |
-| `visibility` | `{visible}` (when the user uses "Hide widgets") |
+| `visibility` | `{visible}` (when the user uses "Hide widgets"). While hidden, the layers are taken out of rendering: your DOM writes cost nothing, `ctx.raf` loops are paused, layout reads (`getBoundingClientRect`) return zeros, you get no `resize` events, and `ctx.desktop.actors()` reports where actors were. Timers keep running, so skip work you don't need |
 | `pointer` | `{x, y}`: the **global** mouse position in window coordinates, about 30 Hz, even where the layer is click-through. Tracking runs only while at least one widget listens |
 | `key` | `{key, code, type: 'keydown'\|'keyup', repeat, inInput, ctrl, shift, alt}`, only for the **focused** widget: the one the user last clicked (its frame or one of its overlay elements), the expanded widget, or one that called `ctx.host.focus()`. `inInput` is true while the user types in an input; ignore those events for game controls |
 
@@ -351,7 +356,9 @@ cd /path/to/my-widget && ./run.sh          # start; ./run.sh stop to stop
 
 Solo mode shows only that widget (one instance per variant), without the ✦ launcher, gallery or
 Navigator. It uses its own data (`~/.local/share/widgetsystem-solo/<id>/`), runtime file and port,
-so it can run next to a full WidgetSystem. Set `"theme": "night-cron"` (or `"glass"`) in
+so it can run next to a full WidgetSystem. That also means its storage is separate: what you enter
+in a solo widget doesn't appear in the full system, and the other way round. Your GNOME settings
+(wallpaper for Glass, dark mode, icon theme) are shared. `./run.sh log` shows its log. Set `"theme": "night-cron"` (or `"glass"`) in
 `widget.json` to choose its default look. Commit `solo/` and `run.sh` so people can just clone
 and run.
 

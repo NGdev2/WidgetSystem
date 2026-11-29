@@ -7,7 +7,8 @@ and get patched up by a grumpy repair daemon. Every widget is a small HTML/CSS/J
 ![WidgetSystem with the Night Cron theme](docs/media/hero.png)
 
 - **Not an app you Alt-Tab to.** One transparent layer below all your windows: hidden from Alt-Tab,
-  the taskbar and the overview. Clicks on empty space go to your desktop.
+  the taskbar and the overview. Clicks on empty space go to your desktop. "Hide widgets" takes the
+  layer out of rendering, so hidden widgets cost next to nothing.
 - **Themes.** **Night Cron** (default): dark maroon panels, red frames, cyan selection, cut corners,
   with its personality taken from computing culture (cron jobs, daemons, `EXIT 0`, and a daily
   "on this day in computing" line). **Glass**: frosted cards that follow your light/dark setting.
@@ -23,7 +24,7 @@ and get patched up by a grumpy repair daemon. Every widget is a small HTML/CSS/J
 |---|---|
 | **fsck** (built in) | The system's repair daemon, in a hi-vis vest that says `fsck`. It sleeps on its dock until cron wakes it. Then it patches torn panels, seals cracks after fights, moves lost objects to lost+found, offers to restart crashed widgets, and checks your CPU, memory, battery and widget alignment. It speaks in log lines and touches no files. |
 | **Mochi** (built in) | A small blob that needs food and fun, follows fsck around "helping", and naps at night. |
-| **[DeskSprite](https://github.com/NGdev2/DeskSprite)** | An Animator-vs-Animation stickman. Your installed apps come alive as characters. Draw weapons and fight him. Sometimes he tears his way through your full-screen widgets. |
+| **[DeskSprite](https://github.com/NGdev2/DeskSprite)** (coming soon to the Navigator; runs standalone with `./run.sh`) | An Animator-vs-Animation stickman. Your installed apps come alive as characters. Draw weapons and fight him. Sometimes he tears his way through your full-screen widgets. |
 
 ![The stickman tears in, fsck repairs](docs/media/tear-and-repair.gif)
 
@@ -45,11 +46,19 @@ python3 -m widgetsystem          # or: bin/widgetctl start
 ./install.sh                     # optional: widgetctl on your PATH + start at login
 ```
 
-You need Linux with X11 (GNOME, Xfce, …), Python 3.10+, GTK 3 and WebKit2GTK 4.1. All of
-these come preinstalled on Ubuntu 22.04 and newer. There are no pip packages.
+You need Linux with an X11 desktop (GNOME, Xfce, …) or GNOME on Wayland (through XWayland, which
+GNOME runs by default), Python 3.10+, GTK 3 and WebKit2GTK 4.1. All of these come preinstalled on
+Ubuntu 22.04 and newer. There are no pip packages.
 
-- **✦ button** (bottom right): add widgets, open the Navigator, edit the layout, switch themes.
-- **Right-click a widget** for its menu. **Ctrl+drag** moves any widget. **Esc** leaves edit mode or full screen.
+The widget layer covers your **primary monitor** only. With several monitors, widgets live on the
+primary one. After a monitor or resolution change, widgets that would end up off screen are pulled
+back within reach, and they return to their old spot when the bigger screen does.
+
+- **✦ button** (bottom right): add widgets (the Widgets panel shows how many copies are on the desktop,
+  with + and ×), open the Navigator (browse the widget index; built-ins and installed widgets are listed
+  too), edit the layout, switch themes, hide all widgets.
+- **Right-click a widget** for its menu. **Drag any empty spot** of a widget to move it (or Ctrl+drag
+  anywhere on it). **Esc** leaves edit mode or full screen.
 - **`widgetctl`**: `list · add <widget>[:variant] · install <id> · theme <id> · send <target> <json> · edit · snapshot out.png · log`
 
 ## Writing a widget
@@ -77,16 +86,17 @@ python3 -m widgetsystem
  ├─ server.py     HTTP on 127.0.0.1 · JSON API (token) · server-sent events · widget files
  ├─ registry.py   finds widget folders, hot reload
  ├─ navigator.py  install / update / remove from the widget index
- └─ host_gtk.py   one transparent X11 window: below all windows, skip-taskbar, click-through
-                  outside widgets (XShape input region), keyboard focus on click
+ └─ host_gtk.py   one transparent X11 window (XWayland on GNOME Wayland): at the bottom of the
+                  window stack (on Wayland: above the desktop icons, below your apps), skip-taskbar,
+                  click-through outside widgets (XShape input region), keyboard focus on click
 shell/            the web runtime: frames, themes, layers (back · sheet · front), tickets, effects
 themes/           night-cron, glass
 widgets/          clock, sysmon, pet (Mochi), fsck
 ```
 
 The web runtime doesn't know which platform it runs on, so the same shell runs in a normal
-browser for development (`widgetctl url`). Porting to Wayland compositors, macOS or Windows means
-writing a new host window that loads the same page.
+browser for development (`widgetctl url`). A native Wayland (layer-shell), macOS or Windows host
+would be a new host window that loads the same page.
 
 ## Why not Conky, Plasma widgets, Eww or AGS?
 
