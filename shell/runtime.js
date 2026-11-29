@@ -374,15 +374,19 @@ class Instance {
     saveLayout();
   }
 
-  // Keeps the frame reachable. 'full' (after a resize, WS-7): the whole frame on screen when it fits.
-  // 'soft' (screen or monitor change, WS-6): at least a 40 px strip and the title row on screen, the limits a
-  // drag has. cfg.home keeps where the user put it, so the frame goes back once it fits again (7D → PLAN, the
-  // bigger monitor returns); cfg.fit remembers which rule moved it.
-  fitOnScreen(mode = this.cfg.fit || 'soft') {
+  // Keeps the frame reachable. cfg.home keeps where the user put it, so the frame goes back once that fits again
+  // (7D → PLAN, the bigger monitor returns); cfg.fit remembers which rule moved it.
+  //  'full'   (after a resize, WS-7): the whole frame on screen when it fits.
+  //  'screen' (boot, monitor or resolution change, WS-6): a frame the user could still reach by dragging (a 40 px
+  //           strip and its title row on screen) stays where it is, even if parked half off screen on purpose.
+  //           One that can't be reached comes fully on screen, so it (and e.g. Mochi's nest) is easy to find.
+  fitOnScreen(mode = this.cfg.fit || 'screen') {
     const home = this.cfg.home || { x: this.cfg.x, y: this.cfg.y };
     const { w, h } = this.cfg;
-    const x = Math.round(mode === 'full' ? clamp(home.x, 0, Math.max(0, innerWidth - w)) : clamp(home.x, 40 - w, innerWidth - 40));
-    const y = Math.round(mode === 'full' ? clamp(home.y, 0, Math.max(0, innerHeight - h)) : clamp(home.y, 0, innerHeight - 30));
+    const reachable = home.x >= 40 - w && home.x <= innerWidth - 40 && home.y >= 0 && home.y <= innerHeight - 30;
+    const keep = mode === 'screen' && reachable;
+    const x = Math.round(keep ? home.x : clamp(home.x, 0, Math.max(0, innerWidth - w)));
+    const y = Math.round(keep ? home.y : clamp(home.y, 0, Math.max(0, innerHeight - h)));
     if (x !== home.x || y !== home.y) { this.cfg.home = home; this.cfg.fit = mode; } else { delete this.cfg.home; delete this.cfg.fit; }
     const moved = x !== this.cfg.x || y !== this.cfg.y;
     this.cfg.x = x; this.cfg.y = y;
@@ -952,6 +956,20 @@ function updateExitPill() {
 }
 
 // ---------------------------------------------------------------- instances
+// After a monitor or resolution change, frames saved off the current screen come back within reach (WS-6).
+function fitAll() {
+  // Until the window has the size the host reports, innerWidth/innerHeight are a temporary size: fitting then
+  // would pull frames in and push them back a moment later. The resize event brings the real size.
+  const hs = S.host?.size;
+  if (hs && (Math.abs(innerWidth - hs.w) > 2 || Math.abs(innerHeight - hs.h) > 2)) return;
+  let moved = false;
+  for (const i of S.instances.values()) {
+    if (i.fitOnScreen()) { moved = true; i.emit('move', { x: i.cfg.x, y: i.cfg.y }); }
+    i.applyRect();
+  }
+  if (moved) saveLayout();
+}
+
 function freeSpot(w, h) {
   const taken = [...S.instances.values()].map((i) => i.rect());
   const hit = (x, y) => taken.some((r) => x < r.x + r.w + 12 && x + w + 12 > r.x && y < r.y + r.h + 12 && y + h + 12 > r.y);
@@ -1111,7 +1129,7 @@ function onEvent(type, data) {
     case 'theme-pack': applyThemePack(data.id); break;
     case 'host':
       S.host = data;
-      for (const i of S.instances.values()) i.applyRect();
+      fitAll();
       break;
     case 'widgets':
       S.widgets = new Map(data.map((w) => [w.id, w]));
@@ -1169,11 +1187,13 @@ async function boot() {
       const inst = new Instance({ ...cfg, expanded: false });
       S.instances.set(cfg.id, inst);
     }
+    fitAll();   // before mounting: widgets start at their reachable spot (Mochi at its nest, WS-6)
     await Promise.all([...S.instances.values()].map((i) => i.mount()));
   }
+  fitAll();
   listen(onEvent);
   saveLayout();
-  addEventListener('resize', () => { for (const i of S.instances.values()) i.applyRect(); scheduleRegion(); });
+  addEventListener('resize', () => { fitAll(); scheduleRegion(); });
 }
 
 boot().catch((e) => { reportError(null, e); document.body.textContent = 'WidgetSystem failed to start: ' + e; });
