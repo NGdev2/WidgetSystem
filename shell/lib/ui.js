@@ -78,21 +78,44 @@ export function menu(x, y, items, opts = {}) {
   return el;
 }
 
+/** The ✦ Widgets panel. opts.count(w, variant) → copies on the desktop; opts.remove(w, variant) removes the newest
+    copy; opts.hasData(w, variant) → that copy has saved data (asks first). Without opts.count it's a plain Add list. */
 export function gallery(widgets, onAdd, opts = {}) {
   const list = h('div', { class: 'list' });
   // A widget with variants gets one card per variant.
   const entries = widgets.flatMap((w) => (w.variants?.length
     ? w.variants.map((v) => ({ w, variant: v.id, name: v.name, description: v.description, icon: v.icon }))
-    : [{ w, variant: null, name: w.name, description: w.description, icon: w.icon }]));
-  for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    : [{ w, variant: null, name: w.name, description: w.description, icon: w.icon }]))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  let asking = null;   // the entry whose newest copy waits for "Remove" (it has saved data)
+  const render = () => list.replaceChildren(...entries.map(card));
+  const add = (e) => { Promise.resolve(onAdd(e.w, e.variant)).then(render); render(); };
+  const remove = (e) => { asking = null; opts.remove(e.w, e.variant); render(); };
+  function controls(e) {
+    const n = opts.count ? opts.count(e.w, e.variant) : 0;
+    const single = e.w.multiInstance === false;
+    if (asking === e) {
+      return [h('span', { class: 'ws-count-ask' }, 'Its saved data goes too.'),
+        h('button', { class: 'ws-btn2', onclick: () => { asking = null; render(); } }, 'Keep'),
+        h('button', { class: 'ws-btn2 danger', onclick: () => remove(e) }, 'Remove')];
+    }
+    if (!n) return [h('button', { class: 'ws-btn2 primary', onclick: () => add(e) }, 'Add')];
+    const minus = h('button', { class: 'ws-btn2 ws-count-btn', title: n > 1 ? 'Remove the newest copy' : 'Remove it from the desktop',
+      onclick: () => { if (opts.hasData?.(e.w, e.variant)) { asking = e; render(); } else remove(e); } }, '×');
+    if (single) return [h('span', { class: 'ws-count-on' }, 'On desktop'), minus];
+    return [minus, h('b', { class: 'ws-count', title: `${n} on the desktop` }, String(n)),
+      h('button', { class: 'ws-btn2 ws-count-btn', title: 'Add another', onclick: () => add(e) }, '+')];
+  }
+  function card(e) {
     const icon = /\.(png|svg|webp|jpe?g|gif)$/i.test(e.icon)
       ? h('img', { src: `/w/${e.w.id}/${e.w._version}/${e.icon}`, alt: '' })
       : e.icon;
-    list.append(h('div', { class: 'ws-card' },
+    return h('div', { class: 'ws-card' },
       h('div', { class: 'icon' }, icon),
       h('div', { class: 'meta' }, h('b', {}, e.name), h('span', {}, e.description || e.w.id)),
-      h('button', { class: 'ws-btn2 primary', onclick: () => onAdd(e.w, e.variant) }, 'Add')));
+      h('div', { class: 'ws-count-row' }, controls(e)));
   }
+  render();
   const el = h('div', { class: 'ws-panel' },
     h('header', {}, 'Widgets', h('button', { class: 'ws-btn2', onclick: closeModal }, 'Done')),
     list);

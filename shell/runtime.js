@@ -901,8 +901,18 @@ function launcherMenu(e, el) {
   scheduleRegion();
 }
 
+// The ✦ Widgets panel shows how many copies of each widget (per variant) are on the desktop, with + and ×; × removes
+// the newest copy and asks first when that copy has saved data (WS-25). Map order is the order copies were added.
+const copiesOf = (w, variant) => [...S.instances.values()].filter((i) => i.cfg.widget === w.id
+  && (variant ? i.cfg.variant === variant : !w.variants?.length || !i.cfg.variant));
+const newestCopy = (w, variant) => copiesOf(w, variant).at(-1);
 function openGallery() {
-  ui.gallery([...S.widgets.values()], (w, variant) => addInstance(w.id, { variant }), { onClose: scheduleRegion });
+  ui.gallery([...S.widgets.values()], (w, variant) => addInstance(w.id, { variant }), {
+    onClose: scheduleRegion,
+    count: (w, variant) => copiesOf(w, variant).length,
+    remove: (w, variant) => newestCopy(w, variant)?.close(),
+    hasData: (w, variant) => { const i = newestCopy(w, variant); return !!i && Object.keys(stores.get('i-' + i.id)?.data || {}).length > 0; },
+  });
   scheduleRegion();
 }
 
