@@ -52,7 +52,9 @@ body.ws-browser { background: #3b4252 var(--ws-wallpaper, none) center / cover n
 #ws-bubbles { z-index: 8; }
 #ws-ui { z-index: 10; }
 #ws-ui > * { pointer-events: auto; }
-body.ws-hidden :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
+/* Hide/show fades, stepped (each step is a full-layer paint): 4 paints out, 4 in (WS-27). */
+:is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { transition: opacity .25s steps(4), visibility 0s; }
+body.ws-hidden :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { opacity: 0; visibility: hidden; transition: opacity .25s steps(4), visibility 0s .25s; }
 /* After the fade the hidden layers leave rendering (display: none), so widgets' DOM writes while hidden cost no
    paints (WS-4). content-visibility: hidden wasn't enough: some writes still painted. While asleep, the runtime
    keeps frames from seeing a 0×0 resize, and ctx.desktop.actors() reports the rects from before. */
@@ -70,6 +72,8 @@ body.ws-asleep :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bu
 .ws-frame.ws-animate { transition: left .35s cubic-bezier(.3, 1, .4, 1), top .35s cubic-bezier(.3, 1, .4, 1), width .35s cubic-bezier(.3, 1, .4, 1), height .35s cubic-bezier(.3, 1, .4, 1), border-radius .35s; }
 .ws-frame.ws-closing { opacity: 0; transform: scale(.9); }
 @keyframes ws-pop { from { opacity: 0; transform: scale(.94); } }
+/* The entrance plays once: coming back from "Hide widgets" (display: none) would replay it on every frame (WS-27). */
+.ws-frame.ws-entered { animation: none; }
 .ws-frame[data-shadow="true"] { box-shadow: var(--ws-shadow); }
 .ws-frame.ws-expanded { z-index: 4; }
 

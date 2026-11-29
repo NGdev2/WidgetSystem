@@ -186,6 +186,7 @@ class Instance {
     el.addEventListener('contextmenu', (e) => { e.preventDefault(); frameMenu(this, e.clientX, e.clientY); });
     el.querySelector('.ws-titlebar').addEventListener('dblclick', () => this.toggleExpand());
     el.addEventListener('pointerdown', (e) => this.onPointerDown(e), true);
+    el.addEventListener('animationend', (e) => { if (e.target === el && e.animationName === 'ws-pop') el.classList.add('ws-entered'); });
     desk.append(el);
     this.applyStyle();
     this.applyRect();
@@ -938,7 +939,11 @@ function toggleHidden() {
   // `visibility: hidden` still costs a full-layer paint (a blink, a bubble, a stats refresh; WS-4, WS-23).
   clearTimeout(asleepTimer);
   if (S.hidden) asleepTimer = setTimeout(() => { actorsList(); document.body.classList.add('ws-asleep'); }, 300);
-  else document.body.classList.remove('ws-asleep');
+  else if (document.body.classList.contains('ws-asleep')) {
+    // Back into rendering at opacity 0 first, so taking ws-hidden off below fades in instead of popping (WS-27).
+    document.body.classList.remove('ws-asleep');
+    getComputedStyle(desk).opacity;   // style flush
+  }
   document.body.classList.toggle('ws-hidden', S.hidden);
   broadcast('visibility', { visible: !S.hidden });
   scheduleRegion();
