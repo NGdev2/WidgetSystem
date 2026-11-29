@@ -43,11 +43,16 @@ export function mount(ctx) {
     const mt = ctx.ui.micro();
 
     if (mode === 'analog') {
-      const sec = now.getSeconds(), min = now.getMinutes() + sec / 60, hr = (now.getHours() % 12) + min / 60;
-      ctx.root.querySelector('.h').style.transform = `rotate(${hr * 30}deg)`;
-      ctx.root.querySelector('.m').style.transform = `rotate(${min * 6}deg)`;
-      ctx.root.querySelector('.s').style.transform = `rotate(${sec * 6}deg)`;
-      ctx.root.querySelector('.d1').textContent = now.toLocaleDateString(undefined, { weekday: 'long' });
+      // Without "Show seconds" the seconds hand is hidden and the hands move once a minute (WS-13).
+      const sec = s.seconds ? now.getSeconds() : 0, min = now.getMinutes() + sec / 60, hr = (now.getHours() % 12) + min / 60;
+      const turn = (sel, deg) => { const n = ctx.root.querySelector(sel), t = `rotate(${deg}deg)`; if (n.style.transform !== t) n.style.transform = t; };
+      turn('.h', hr * 30);
+      turn('.m', min * 6);
+      const sh = ctx.root.querySelector('.s'), disp = s.seconds ? '' : 'none';
+      if (sh.style.display !== disp) sh.style.display = disp;
+      if (s.seconds) turn('.s', sec * 6);
+      const d1 = ctx.root.querySelector('.d1'), wd = now.toLocaleDateString(undefined, { weekday: 'long' });
+      if (d1.textContent !== wd) d1.textContent = wd;
     } else {
       let h = now.getHours(), ampm = '';
       if (!s.h24) { ampm = h < 12 ? 'AM' : 'PM'; h = h % 12 || 12; }
