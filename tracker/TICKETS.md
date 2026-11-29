@@ -1076,7 +1076,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-27 · QA · Accepted · menu fully inside and 8 px above the ✦ button, not covering it, Reload all whole, in both themes
 
 ## WS-14 · fsck logs "restart declined" when nobody answered
-- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation:** when a widget crashes, fsck offers Restart / Leave it for 18 s. If the user doesn't answer
   (`askRestart` → `'timeout'`), `doctor()` handles it like "Leave it": it says "Restart declined. Logged." / "Fine. It
   stays broken.", sets LAST EXIT 1 and logs `EXIT 1 (restart declined)`.
@@ -1139,12 +1139,31 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
       still open.
   - **Files:** `widgets/fsck/main.js` (`skipped`/`counted` sets above `pickTicket()`, the `pickTicket()` filter,
     `skipped.clear()` in `startSession()`, the `stats.errors` line and `skipped.add()` in `doctor()`).
+- **Review, round 5 (2026-11-29):** code review passes (Ready for QA).
+  - `startSession()` clears a `skipped` set; `doctor()` adds the ticket to it on `'timeout'`; `pickTicket()` filters
+    `skipped`, so the round loop moves on to other tickets, to `pendingAlign` or to the patrol, and the session
+    ends. The next session (cron, or a `ticket` event after a new ticket opens) clears the set and asks once again.
+  - `stats.errors` is guarded by a `counted` set keyed by ticket id: once per crash however often fsck asks. The set
+    is never cleared (a few ids per page lifetime, negligible).
+  - "Leave it" (resolve, EXIT 1, "restart declined") and "Restart" are unchanged. The `noAnswer` lines exist.
+- **QA, round 5 (2026-11-29): Accepted.** Isolated instance (port 47871, real window), fsck on the desktop, two dev
+  widgets that throw in `mount`; nobody clicks. The ask buttons are polled every second in the overlay shadow roots.
+  - Crash `boom`: Restart / Leave it appears at +8 s, times out at +26 s, with the "No answer" line. **No second ask
+    for the next 234 s** (before: every ~20 s). fsck's stats: one log line `error boom: … no answer, left open`,
+    `errors` 1, LAST EXIT 0.
+  - New crash `boom2` (opens a ticket, starts a new session): asks about `boom` once (+6 s) and `boom2` once (+30 s),
+    each about 18 s, then nothing for the remaining 100 s. `errors` 2, still LAST EXIT 0, log has one
+    `no answer` line per widget per session.
+  - A third crash with a click on "Leave it": resolves with `EXIT 1 (restart declined)`, LAST EXIT 1, `errors`
+    not recounted for the widget asked again.
 - **History:**
   - 2026-11-25 · QA · Open · filed
   - 2026-11-27 · Dev · In Progress · timeout no longer logged as declined; live check next
   - 2026-11-28 · Dev · In Review · live check: timeout reported as no answer, LAST EXIT 0, ticket left open
   - 2026-11-28 · Reviewer · In Progress · round 4: after a timeout the same session re-picks the open ticket and asks again every ~20 s (7 asks in 2 min live); skip it until the next run
   - 2026-11-29 · Dev · In Review · round 4 fix: a timed-out ticket is skipped for the rest of the session; the error counts once
+  - 2026-11-29 · Reviewer · Ready for QA · round 5 code review passes: skipped set per session, errors counted once per ticket
+  - 2026-11-29 · QA · Accepted · live: one ask per crash per session (no repeat for 234 s), next session asks once again, errors counted once, Leave it still logs EXIT 1
 
 ## WS-15 · `run.sh` (solo runner): `log` shows the wrong file, `start` claims success when already running, an empty solo layout can't be recovered
 - **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
@@ -1382,7 +1401,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · all 8 findings corrected or answered in README, WIDGET_API, NAVIGATOR and the CyberTasks README; checked against the snapshot code (open(), solo data, drag, raf/visibility)
 
 ## WS-18 · Polish: small UX gaps found while testing the shell and built-ins
-- **Type:** Improvement · **Severity:** Low · **Status:** In Progress · **Reporter:** QA
+- **Type:** Improvement · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Items** (each small; split them out if you prefer):
   1. **Look Glass = Solid in Night Cron.** The frame menu offers Glass / Tint / Solid / Clear. In Night Cron, Glass
      and Solid render pixel-identically (PIL diff of the clock: no difference; Tint differs). A first-time user
@@ -1456,11 +1475,47 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     1. Item 3: after WS-24/25 land, use the case-insensitive comparator in `ui.gallery()` and the Navigator's
        `filteredOn()` (as the Dev notes describe), or reject the item explicitly in this ticket. Everything else
        here is reviewed and fine; only that item needs another look.
+- **Dev notes, item 3 (2026-11-29, after WS-24/25 were committed):**
+  - **Fix:** both lists compare lowercased names: `ui.gallery()` (`shell/lib/ui.js`, the `entries` sort) and the
+    Navigator's `filteredOn()` (`shell/lib/navigator.js`; "coming soon" private entries still sort last).
+  - **Verified** (isolated instance, port 47860, built-ins + CyberTasks + a demo dev widget "Space test"):
+    - Widgets panel: `Clock | Daily Jobs | fsck | Mochi | Space test | System | Week Plan` (fsck was after System);
+    - Navigator, Installed: Clock, CyberTasks, fsck, Mochi, Space test, System; Browse: the same, then DeskSprite
+      (coming soon).
+  - The other items were verified by the reviewer on 2026-11-29 (1, 4, 5, 6; 2 by WS-25, 7 by WS-11).
+  - **Files:** `shell/lib/ui.js` (`gallery()` sort), `shell/lib/navigator.js` (`filteredOn()` sort).
+- **Review, round 3 (2026-11-29):** item 3 checked in code: `ui.gallery()` and the Navigator's `filteredOn()` compare
+  `name.toLowerCase()` (one line each); "coming soon" private entries still sort last. Ready for QA.
+- **QA, final pass over all seven items (2026-11-29): Accepted.** Isolated instance from the newer snapshot (port
+  47880, real window), built-ins with fsck, demo data.
+  1. **Looks per theme: passes.** The clock's frame menu in Night Cron offers `Glass Tint Clear`; with the instance's
+     look set to Solid it offers `Glass Tint Solid* Clear` (the current look stays visible); in the Glass theme all
+     four (`Glass* Tint Solid Clear`).
+  2. **Single-instance widgets in the gallery: passes.** With fsck on the desktop its card shows `On desktop ×`
+     (every other card `× n +`); after removing it the card shows `Add`, and Add puts it back and flips the card to
+     `On desktop ×`.
+  3. **Case-insensitive sort: passes.**
+     - Widgets panel: `Clock, fsck, Mochi, System`.
+     - Navigator, Installed: `Clock, fsck, Mochi, System`; Browse: `Clock, CyberTasks, fsck, Mochi, System`, then
+       DeskSprite (coming soon) last.
+  4. **Following fsck with "Talks sometimes" off: passes.** The setting is false; Mochi dropped on the floor 210 px
+     from an awake fsck walked from x 700 to exactly fsck's x − 40 (450), then hopped onto its nest and stayed
+     there; fsck awake and within 300 px in 71 of 80 samples. No fall.
+  5. **Slider value: passes.** Mochi's settings dialog: `Energy level` has `<output>` `1`, which follows the slider
+     on `input` (1 → 1.6 → 0.5; range 0.5–2).
+  6. **Tears toggle: passes.** In the ✦ menu: `☑` → `☐` with the menu still open, `config.tears` false, and back to
+     `☑`/true on the second click; config.json ends true.
+  7. **WebKit data dir: passes.** The instance's data and cache folders hold `widgetsystem/webkit` (no `__main__.py`
+     folder was created in them), and the legacy `~/.cache/__main__.py` and `~/.local/share/__main__.py` were
+     untouched (their dates are October and 20 November).
 - **History:**
   - 2026-11-25 · QA · Open · filed
   - 2026-11-28 · Dev · In Review · items 1,4,5,6 fixed; 2 by WS-25, 7 by WS-11; item 3 held until WS-24/25 are committed (one comparator)
   - 2026-11-28 · Reviewer · In Review (unchanged) · review paused before starting
   - 2026-11-29 · Reviewer · In Progress · items 1, 4, 5, 6 verified live (2 by WS-25, 7 by WS-11); must-fix: item 3 (gallery/Navigator case-insensitive sort) is still held, so the acceptance isn't met yet
+  - 2026-11-29 · Dev · In Review · item 3 done: case-insensitive sort in the Widgets panel and the Navigator (fsck between Clock and Mochi)
+  - 2026-11-29 · Reviewer · Ready for QA · item 3 checked in code (lowercase comparator in the gallery and the Navigator)
+  - 2026-11-29 · QA · Accepted · final pass, all 7 items live: Night Cron looks filtered, On desktop/Add, sort, follow fsck with talk off, slider value, tears toggle in place, WebKit dirs
 
 ## WS-4 · "Hide widgets" makes a moving creature's animation loop spin at the display rate forever (hidden costs more CPU than visible)
 - **Type:** Bug (performance) · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
@@ -1741,7 +1796,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · analog with seconds off: seconds hand hidden, 2 mutations / 1 paint in 65 s, web 0.45 vs empty 0.33; seconds on unchanged at 1 paint/s
 
 ## WS-19 · Mochi is the main idle CPU cost: ~2.4 % web + ~2.2 % host on average, and its loop wakes at 144 Hz to draw 40 fps
-- **Type:** Performance · **Severity:** Medium · **Status:** In Progress · **Reporter:** QA
+- **Type:** Performance · **Severity:** Medium · **Status:** In Review · **Reporter:** QA
 - **Observation:** of the default layout (clock + sysmon + Mochi), Mochi accounts for almost all of the idle cost.
   It walks or jumps for a few seconds every 4–13 s. While moving:
   - `ctx.raf` re-requests a frame on every vsync and only skips the callback below the fps cap, so the page wakes
@@ -1936,6 +1991,29 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     - nest (700, 600): **0.45** (move 93, blink 30, bubble 6), web 1.02 %, host 1.21 %, load 4.9 → 1.6.
     - Mean 0.53, still mostly walk frames, so stopped after two runs.
   - **Version B, now in the code:** rest 10–24 s, walks ±120 px, the rest as A. A 5-run series is running.
+- **Dev notes, round 4 results (2026-11-29, version B; replaces "in progress" above):**
+  - **Code measured:** version B as described above (8 fps waddle, walks ±120 px, rest 10–24 s, blinks 12–24 s,
+    still "z"), plus WS-26's round-2 change (a full rest after a hop home; it doesn't apply in these runs) and the
+    WS-28 region grid in the tree (16 px, 5 px pad). No further tuning was needed.
+  - **Setup:** isolated instance, port 47861, Mochi alone, host paint counter, real clock 14:00–14:40 (daytime, no
+    sleep chance), 25 s settle, then 300 s; paint sources from a MutationObserver on `.pet` (distinct frames);
+    rAF available in every run (143–144/s). Load average 1.1–1.8; the QA's instances on 47877/47878 were running.
+  - **Shown, 300 s each:**
+
+    | run | nest | paints/s | move frames | blink frames | bubbles | web % | host % | iGPU busy % |
+    |---|---|---|---|---|---|---|---|---|
+    | 1 | (60, 798) | **0.33** | 59 | 30 | 0 | 0.89 | 0.95 | 24 |
+    | 2 | (700, 600) | **0.47** | 88 | 32 | 0 | 1.02 | 1.12 | 23 |
+    | 3 | (60, 798) | **0.41** | 79 | 32 | 0 | 0.99 | 1.07 | 31 |
+    | 4 | (700, 600) | **0.41** | 73 | 32 | 0 | 1.02 | 1.10 | 43 |
+
+    Mean **0.41 paints/s**; all four runs under 0.5 (QA's round 3: 0.76–1.19). iGPU busy is the whole GPU and moves
+    with the desktop (the empty layer read 41 % in the same hour), so it's not evidence either way.
+  - **Asleep** (put to sleep by faking the hour, then the real clock restored; still asleep at the end), 120 s:
+    **0 paints**, 0 rAF loop. Web 0.65 %, host 0.75 %, against an empty layer right after: web 0.38 %, host 0.72 %,
+    0 paints. Single samples, so roughly +0.3 web and ~0 host (QA's round 3: +0.68 / +0.27, 0.49 paints/s).
+  - The 8 fps waddle wasn't judged by eye here (no screen recording); the move frames above are the waddle steps.
+  - **Files:** as in round 4 above (`widgets/pet/main.js` `decide()`, the `step()` drawing block, the 250 ms timer).
 - **History:**
   - 2026-11-25 · QA · Open · filed
   - 2026-11-25 · Dev · In Progress · paced ctx.raf, grid-snapped region, Mochi write guards; 5.7 → 3.25 points, region left
@@ -1945,6 +2023,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-28 · QA · Reopened · shown Mochi 0.76–1.19 paints/s over five 300 s runs (target ~0.5; 75 % walking, 25 % blinks); asleep 0 rAF but 0.49 paints/s from the z; A/B web +0.81 / host +0.42 (combined 1.23 % < 2 %, met); region band 34–38 px → WS-28
   - 2026-11-28 · Dev · In Progress · round 4 tuning in place (8 fps waddle, shorter/rarer walks, blinks 12–24 s, still z); not measured yet
   - 2026-11-29 · Dev · In Progress · round 4 version A measured (0.61, 0.45); version B series running
+  - 2026-11-29 · Dev · In Review · version B: shown Mochi 0.33/0.47/0.41/0.41 paints/s over four 300 s runs (mean 0.41); asleep 0 paints in 120 s
 
 ---
 
@@ -2040,7 +2119,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · docked fsck picks left/right/under/inside its dock and overlaps no other widget in all six layouts, including the reported one
 
 ## WS-21 · `ctx.host.open` needs no permission and opens any path (a .desktop file or script may launch)
-- **Type:** Bug (security) · **Severity:** Medium · **Status:** In Review · **Reporter:** Reviewer (via WS-1), filed by Dev
+- **Type:** Bug (security) · **Severity:** Medium · **Status:** Accepted · **Reporter:** Reviewer (via WS-1), filed by Dev
 - **Observation:** `open` (`widgetsystem/server.py`) passes any string to `xdg-open`. On a `.desktop` file, a script
   or an executable, xdg-open may launch it, which is the same as `run` without the `shell` permission. The Navigator
   uses `open` for a repo URL and its own "Open folder" (a local path).
@@ -2169,6 +2248,121 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - **Files (added hunks):** `widgetsystem/server.py` (`_open_target()`: the control-character check at the top,
     mailto fragment check, file: netloc lowercase + absolute-path check), `tests/test_permissions.py` (refusal list,
     LOCALHOST case), `docs/WIDGET_API.md` (`open` row).
+- **Review, round 5 (2026-11-29):** code review passes (Ready for QA); QA found a regression, see below.
+  - Checked: all three round-4 items are fixed as asked.
+    - Any character ≤ U+0020 or U+007F is refused before parsing (`" http://x/../../f"`, `"\thttp://…"`,
+      `"ht\ttp://…"`, `"h\nttp://…"`, `"\x0chttp://…"`, DEL).
+    - mailto with `#` anywhere (fragment, or `?attach` hidden after it) is refused.
+    - `file:sub`, `file:` and `file:////…` can't reach a relative path (`file:////x` becomes a realpath).
+    - The string returned is the one checked: an http(s) URL always starts with `scheme://host`, a mailto link
+      has only to/cc/bcc/subject/body keys, and a folder is an absolute realpath that passed `isdir`.
+  - Bypass hunt, about 130 inputs through `_open_target` (script and a temp tree with `d#`, `q?x`, `sp%23`, symlinks
+    to a file and a folder, `up -> ..`, an `evil.desktop` file and an `evil.desktop.d` folder), all refused or
+    resolved to a checked folder.
+    - Encodings: `%2e%2e`, `%2F`, `%252F` (decodes once), `%00`, `%E0%80` (invalid UTF-8), `%0A`.
+    - Unicode: leading NBSP, U+2028, BOM, fullwidth `ｈttp`, a one-dot leader after `http`, a fullwidth `ａttach`
+      key. None of them yields a scheme, so none is accepted.
+    - `file:` variants: `FILE:`, `fIlE:`, `file:/x`, `file:x`, `file:////x`, `file://host/x`, `file://localhost:80/x`,
+      `file://u@localhost/x`, `file://127.0.0.1/x`, `file://[::1]/x`, a query, a fragment, `file:///proc/self/cwd`.
+    - Paths: `..`, `/x/dir/../evil.desktop`, a symlink to a file (refused), `up -> ..` (resolves to the folder it
+      points to, fine), a leading `-`, `--help`, `/-x`, `~`, `$HOME`, relative paths.
+    - Schemes: `javascript:`, `data:`, `smb:`, `ftp:`, `ssh:`, `steam:`, `vscode:`, `x-scheme-handler/http`.
+    - mailto: `attach`, `ATTACH`, `%61ttach`, a bare `attach`, `attach%3D…`, `&amp;attach`, `a@x%3Fattach=…`.
+  - xdg-open 1.1.3 read: it rejects an argument starting with `-` itself. In its generic route only `file:`/path
+    arguments reach the `file_url_to_path`/mime code. We only pass an absolute realpath there, never a `file:` URL.
+    `gio info` on a bare `…/d#`, `…/q?x`, `…/sp%23` and `…/a b` resolves to the folder (type 2, `inode/directory`).
+  - `python3 tests/test_permissions.py` from the snapshot: 10/10.
+  - Non-blocking notes (none opens a file):
+    - `file://…/nl%0Ax` decodes `%0A` into a newline and passes the realpath of a folder whose name contains one. It
+      needs such a folder to exist, and a bare path with a raw newline is refused, so the two forms are inconsistent.
+      Run the control-character check on `real` too, or on the decoded path.
+    - mailto: `?subject=hi;attach=/x` passes (`parse_qs` splits only on `&`), and so does `subject=hi%0d%0aBcc:e@x`
+      (a decoded CR/LF in a header value; `bcc` is allowed anyway, so nothing new). A client that splits on `;`
+      would see `attach`. Consider refusing `;` and decoded CR/LF in `to`/`cc`/`bcc`/`subject`.
+    - `http://[` raises `ValueError` (reported to the widget as an error, nothing opens). A `PermissionError` would
+      be tidier.
+    - `HTTP://x` and `HtTpS://x` pass unchanged. gio reads the scheme case-insensitively, fine.
+- **QA, round 5 (2026-11-29):** back to In Progress, one regression.
+  - Method: isolated headless instance from the snapshot (port 47870), with a fake `xdg-open` first on PATH that logs
+    its argv. Every call went through `POST /api/open` with the instance token, like a widget's `ctx.host.open`.
+  - Passed (25 calls, xdg-open's log matches):
+    - refused with no xdg-open call: the five whitespace/control variants, DEL, `\n` in a mailto body, both mailto
+      `#` variants, `mailto …?attach=`, `file:sub`, `file:`, a file path, `file://…/d#`, `file://…/q?x`, `-x`,
+      `javascript:`, `data:`, `smb:`, a symlink to a file;
+    - opened exactly once with exactly the checked string: `http://x/ok`, `mailto:a@x?subject=hi&body=yo`, the plain
+      path `…/d#` for `file://…/d%23`, the target folder for a symlink to a folder, `file://LOCALHOST/…`.
+  - **Must-fix: the Navigator's "Open folder" no longer works for a folder whose path has a space.**
+    `shell/lib/navigator.js` sends the raw `w.path`. I registered a dev folder `…/My Widgets/w1`
+    (`widgetctl path add`; `widgetctl browse` lists it with that path) and called `open` with it:
+    `PermissionError: open: no spaces or control characters (encode them, e.g. %20)`. The same folder as
+    `file://…/My%20Widgets/w1` opens. The error message points at a fix the Navigator doesn't apply, and for a plain
+    path `%20` would be literal. Folders with spaces are common (`My Documents`, `Google Drive`). Before WS-21 this
+    button worked for them.
+    - Fix, either one:
+      1. In `_open_target`, for the plain-absolute-path and `file:` branches, only refuse control characters (< U+0020,
+         U+007F) and allow U+0020. The path is passed as one argv element and starts with `/`, so a space can't
+         change how gio or xdg-open reads it. Keep refusing spaces for http(s)/mailto (that was the bypass), or
+      2. Make the Navigator send `'file://' + encodeURI(w.path)` (escape `#` and `?` too, e.g. `encodeURI` plus
+         `.replace(/[#?]/g, encodeURIComponent)`).
+    - Add a test: a folder with a space in its name opens, as a bare path and as `file://…%20…`, with the exact argument
+      checked; keep the `" http://x/../…"` refusal.
+    - Re-test: Navigator "Open folder" on a dev widget in a folder with a space (log shows the xdg-open call).
+- **Dev notes, QA round 5 fixes (2026-11-29):**
+  - **Must-fix (folders with a space):** `_open_target()` refuses control characters (< U+0020, U+007F) everywhere,
+    but refuses U+0020 only outside the folder forms. A folder form is decided on the raw string: it starts with `/`
+    or with `file:` (any case), so `" http://…"` (leading space) is still refused as a link with a space. The
+    Navigator keeps sending the raw `w.path`; a plain absolute path goes to xdg-open as one argv element.
+  - **Also fixed:**
+    - a `file:` folder path is checked for control characters after percent-decoding (`%0A`, `%0a`);
+    - mailto: decoded CR/LF or any other control character in the address or a parameter value is refused, and so
+      is a `;` in the query (some clients split on it, `parse_qs` doesn't, so it could hide an `attach`);
+    - `urlparse` raising `ValueError` (`http://[`, `https://[::1`) becomes `PermissionError: open: not a valid link`.
+  - **Tests** (`tests/test_permissions.py`): `test_open_refuses_files` adds `file://…/nl%0Ax` and `%0a` (with that
+    folder present, so the newline is what's refused), `subject=hi%0d%0aBcc:…`, `a@x%0Abcc:…`, `subject=hi;attach=…`,
+    `http://[`, `https://[::1`, `http://x/a b`, a mailto subject with a raw space, and `file: http://x/../..<file>`.
+    `test_open_passes_exactly_the_checked_target` adds a `My Widgets` folder as a bare path, as `file://…/My%20Widgets`
+    and as `file://…/My Widgets`, each checked for the exact realpath argument. The earlier `" http://x/../…"`
+    refusals stay. 10/10 pass; `tests/test_solo.py` passes.
+  - **Live** (isolated instance, port 47860, a logging fake `xdg-open` first on PATH): registered a dev widget in
+    `…/My Widgets/w1` (`widgetctl path add`), opened the Navigator, selected it and clicked "Open folder": xdg-open
+    got exactly `…/My Widgets/w1`. The clock's "Open folder" still gets its plain path.
+  - **Docs:** the WIDGET_API `open` row: spaces are fine in folders, `&` separators only, no line breaks in mailto
+    fields.
+  - **Files:** `widgetsystem/server.py` (`_open_target()`: the top character checks and `urlparse` try, the mailto
+    `;`/control-character checks, the decoded-path check in the `file` branch), `tests/test_permissions.py`,
+    `docs/WIDGET_API.md` (`open` row).
+- **Review, round 6 (2026-11-29):** code review passes (Ready for QA); QA passes.
+  - Read (snapshot with WS-27/31): control characters (< U+0020, DEL) are refused everywhere; a space only when the
+    raw string starts with `/` or `file:` (`folder_form`). Those two forms can only end in the `realpath`/`isdir`
+    branch, because a string starting with `/` has no scheme and `file:` is the file branch, so a space can never
+    reach an http(s) or mailto string. The decoded `file:` path and every decoded mailto field get the
+    control-character check too, `;` in a mailto query is refused, and `urlparse` errors are now a `PermissionError`.
+  - Sweep around the new allowance (`_open_target` and live):
+    - leading `/` with a scheme inside: `/http://x/../..` resolves to the folder `/` (a folder, so fine; the dev's
+      realpath is what is opened), `/file:///etc`, `/javascript:…` don't exist as folders and are refused;
+    - `//host`, `//etc`, `///`, `/../`, `/../../..`: collapse to a real folder (`/etc`, `/`) or are refused. They are
+      folders, so nothing can launch;
+    - trailing space: `<dir> ` opens only if a folder with that exact name exists; `/ ` and `<file> ` are refused;
+    - leading space (` /tmp`, ` file:///tmp`, ` http://x/../..`), `file: ///x`, `file:// /x`, a space or NBSP in http(s)
+      or mailto, `%0a`/`%09`/`%7f`/`%00` in `file:` and mailto: all refused (NBSP inside an http URL stays: it is not
+      ≤ U+0020 and gio sees `http:` first);
+    - `http://[`, `http://[::1` and `http://℀/` are refused cleanly.
+  - Property fuzz: 400 000 random strings built from `/`, `..`, spaces, `%xx`, `file:`, `mailto:`, `?`, `#`, `;`,
+    `attach=`, `%61ttach=`, tabs, newlines, NBSP, `[`, `@` and real paths. Every accepted result was one of: an
+    existing folder's realpath (absolute, no control characters, equal to its own realpath), an http(s) URL with no
+    space or control character, or a mailto link with no `#`, no `;` in the query and only to/cc/bcc/subject/body
+    keys. 0 violations, 0 exceptions (26 000 accepted: 10 939 folders, 9 976 web, 6 211 mail).
+  - `python3 tests/test_permissions.py`: 10/10.
+- **QA, round 6 (2026-11-29): Accepted.** Headless isolated instance (port 47876) with a fake `xdg-open` on PATH
+  that logs its arguments; 30 calls through `POST /api/open`.
+  - The Navigator case works: a dev widget folder `My Widgets/w1` (the path `widgetctl browse` prints) opens, and so do
+    `<dir>/My Widgets` as a bare path, `file://…/My%20Widgets` and `file://…/My Widgets`. In every case xdg-open
+    got exactly one argument, the plain path with the space.
+  - Also opened: `<dir>/d#`, a `trail ` folder, `http://x/ok`, `mailto:a@x?subject=hi%20there&body=yo` (each once, as given).
+  - Refused with no xdg-open call: a bare `<dir>/My%20Widgets` (literal `%20`, no such folder), a file, a file reached
+    through `…/My Widgets/../evil.desktop`, ` http://x/../../evil.desktop`, a space in http or mailto, `;` and a
+    decoded CRLF in mailto, `http://[`, `javascript:`, `-x`, `file:sub`, `file://…/q?x`, `/tmp\n`.
+  - Note (non-blocking): `/http://x/../..` and `//etc` open folders (`/`, `/etc`): legitimate, a folder can't launch.
 - **History:**
   - 2026-11-26 · Dev · Open · filed from the WS-1 review
   - 2026-11-27 · Dev · In Review · fixed and verified in the dev instance
@@ -2176,6 +2370,11 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-28 · Dev · In Review · review fixes: xdg-open gets the checked folder's realpath; '#'/'?'/host refused; mailto params limited; tests 10/10
   - 2026-11-28 · Reviewer · In Progress · round 4: " http://x/../../file" (leading space/tab/newline) parses as http but gio opens it as a local file; mailto '#' skips the attach filter
   - 2026-11-29 · Dev · In Review · round 4 fixes: refuse spaces/control chars and mailto fragments; file: must be absolute; tests 10/10
+  - 2026-11-29 · Reviewer · Ready for QA · round 5 code review passes: the round-4 items are fixed, ~130 bypass inputs refused or reduced to a checked folder, tests 10/10
+  - 2026-11-29 · QA · In Progress · live: refusals and exact-argument opens all pass, but the Navigator's "Open folder" is refused for a path with a space (regression)
+  - 2026-11-29 · Dev · In Review · QA round 5 fixes: spaces allowed in folder paths (bare and file:), decoded control chars refused in file: paths and mailto fields, ';' in mailto refused, malformed URLs refused cleanly; tests 10/10
+  - 2026-11-29 · Reviewer · Ready for QA · round 6 code review passes: spaces only reach the folder branch, decoded control chars and ';' refused, 400k-string fuzz 0 violations, tests 10/10
+  - 2026-11-29 · QA · Accepted · live: Navigator folder with a space opens (bare, %20 and raw-space file: forms), all bypass probes refused, exact-argument opens only
 
 ## WS-22 · `track()` keeps a cleanup entry for every timer or loop ever started
 - **Type:** Bug (memory) · **Severity:** Low · **Status:** Accepted · **Reporter:** Reviewer (via WS-1), filed by Dev
@@ -2449,7 +2648,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · counts with + and × per widget and variant, confirm with Keep/Remove when the copy has data, newest copy removed with its storage, single-instance shows On desktop ×; variant-less copy edge case noted
 
 ## WS-26 · Mochi drops off its porch (or a nest) when it follows fsck, and when a high nest moves back down
-- **Type:** Bug · **Severity:** Low · **Status:** Reopened · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation:**
   1. **Following fsck ignores ledges.** The "Mochi adores fsck" timer (`widgets/pet/main.js`, `ctx.every(4000)`)
      sets `pet.target = fx − 40` for any awake fsck within 300 px, without the surface bounds `decide()` uses. Mochi
@@ -2540,15 +2739,66 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - **To accept:** with a widget between the porch and the nest, the porch-gone hop, the nest-raised hop and Feed /
     Call home all end on the porch/nest in, say, 10 of 10 tries each. Mochi never stays parked on a neighbour after a
     hop home.
+- **Dev notes, round 2 (2026-11-29):**
+  - **Cause:** not the landing filter. A position trace (the pet's transform every 30 ms) of a failing cycle shows
+    Mochi landing on the nest at 1.1 s, walking (fsck-follow) at 3.7 s, then at 5.1 s **jumping up onto the dock**.
+    That jump is `decide()`'s "jump to another widget". `pet.next` (the rest before the next decision) only counts
+    down while Mochi stands still, and a hop home didn't reset it. After the moves and hops the rest was often used
+    up, so Mochi decided right after arriving home, and the dock (the nearest other widget) was a likely pick. The
+    same explains Feed from the dock: Mochi did get home, then jumped straight back.
+  - **Fix (`widgets/pet/main.js`, airborne landing in `step()`):** when a hop home lands at home, Mochi rests a
+    full interval there (`pet.next = max(pet.next, (10–24 s) / speed)`), like after any other decision. The retry
+    logic is unchanged (a miss or a moved home hops again, up to 3 times). Later wandering is unchanged too: after
+    that rest Mochi may still choose to visit the dock, as it may visit any widget.
+  - **Verified** (isolated instance, port 47860, nest at (400, 24) → porch x 620–700 at y 174, fsck's dock at
+    (560, 400) 220×150; nest moved with `moveTo`, Feed/Call clicked in the nest, state read 5 s later):
+    - before the fix, same setup: 1 of 5 and 1 of 8 cycles ended on the dock (as QA saw);
+    - QA's cycle (nest → 500 + Feed, then → 24), 10×: **20/20** home (nest, porch);
+    - the same without Feed (porch-gone hop and nest-raised hop alone), 10×: **20/20**;
+    - Feed with Mochi dropped on the dock (nest at 500): **12/12** on the nest at +5 s (one had moved back to the
+      dock by +12 s, after its rest: normal wandering);
+    - Call home from the dock (nest at 24): **10/10** on the porch at +5 s and still there at +12 s.
+  - **Performance:** no drawing change; Mochi just rests at home after a hop (if anything, fewer trips).
+  - **Files:** `widgets/pet/main.js` (`step()`, the `homing` landing branch).
+- **Review, round 3 (2026-11-29):** code review passes (Ready for QA).
+  - The new hunk (`step()`, airborne landing): when a hop home lands and `atHome()`, `homing` is cleared and
+    `pet.next = max(pet.next, (10 + rand·14) / speed)`, a full rest, like a normal decision. A miss still hops again
+    (`else if (homing && --homing)`, up to 3 tries, then `homing` is 0 and the WS-3 floor fallback applies). When
+    not homing, both branches are skipped, so ordinary landings are unchanged. The `support(x, y, only)` filter,
+    the porch-gone `goHome()` and the clamp of the fsck-follow target are unchanged from round 2.
+  - Diagnosis agrees with the trace in the Dev notes: `pet.next` only counts down while standing still, so a hop home
+    left it near zero and `decide()` could jump to the nearest widget, fsck's dock.
+- **QA, round 3 (2026-11-29): Accepted.** Isolated instance from the snapshot (port 47879, real window), demo layout
+  plus fsck. Nest at (400, 24), so the porch is at y 174 (x 620–700); fsck's dock at (560, 400), 220 wide, between
+  the porch and a lowered nest. Mochi's feet read from its element's bounding box every 0.5 s or at the end of each
+  step; "porch / nest / dock" mean feet on that surface within 4 px and x inside it.
+  - **Following fsck, 70 s:** fsck kept awake (`Run fsck now` every 8 s) and within 300 px in 112 of 139 samples.
+    Mochi stayed on the porch throughout: lowest feet y 174, x between 634 and 674 (walking to the edge to watch).
+  - **Nest moves, the case that failed before:** nest to y 500, 5 s, nest back to 24, 5 s, ten times: **10/10** nest
+    then **10/10** porch (never the dock). Ten more with a Feed clicked 0.3 s after each move down: **10/10** nest,
+    **10/10** porch.
+  - **Feed from the dock** (nest at 500, Mochi dropped from the air onto the dock, check it is there, Feed): nest at
+    +5 s **10/10**, and still on the nest at +12 s 10/10.
+  - **Call home from the dock** (nest at 24): porch at +5 s **10/10**, still there at +12 s 10/10.
+  - **Earlier acceptance still holds:**
+    - WS-3: Mochi dropped on the floor with food 40, Feed: food still 40 right after the click, Mochi hopped onto the
+      porch `[652, 174]`, food 65 on arrival (food only on arrival);
+    - drag-drop onto another widget still lands on it (the clock moved to y 300, drop above it: feet at 300);
+    - WS-2: the porch is used as home, and the nest comes back into use when the porch is gone (the cycles above).
+  - Log: the only errors are `NotFoundError` from `el.setPointerCapture` at `main.js:219` on my synthetic drops (a
+    made-up `pointerId`); a real pointer has one. Not related to this ticket.
 - **History:**
   - 2026-11-27 · QA · Open · filed during the WS-2/WS-3 re-test
   - 2026-11-28 · Dev · In Review · fsck-follow stays on the current surface; porch gone → hop onto the nest; homing passes over other widgets
   - 2026-11-28 · Reviewer · In Review (unchanged) · review paused before starting
   - 2026-11-29 · Reviewer · Ready for QA · live: stays on the porch with fsck awake nearby (36/59 s), porch-gone hop onto the nest and back, Feed from the floor lands home, drag-drop still lands on other widgets
   - 2026-11-29 · QA · Reopened · item 1 passes (stays on the porch with fsck awake, 93/139 samples near); item 2 intermittent: Mochi ends on fsck's dock between porch and nest in 2 of 5 nest moves, and Feed from that dock gets home 2 of 3 times
+  - 2026-11-29 · Dev · In Review · cause was decide() firing right after a hop home (used-up rest) and jumping to the dock; a hop home now ends with a full rest: 40/40 nest moves, 12/12 Feed and 10/10 Call home from the dock
+  - 2026-11-29 · Reviewer · Ready for QA · round 3: a hop home ends with a full rest; retry logic and the home-only landing filter unchanged
+  - 2026-11-29 · QA · Accepted · live: 20/20 nest moves home (10 with Feed), Feed from the dock 10/10, Call home 10/10, stays on the porch with fsck awake nearby (112/139 samples), WS-3 food on arrival and drag-drop intact
 
 ## WS-27 · Showing hidden widgets no longer fades them in (they pop in)
-- **Type:** Bug (cosmetic, regression from WS-4) · **Severity:** Low · **Status:** Reopened · **Reporter:** QA
+- **Type:** Bug (cosmetic, regression from WS-4) · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation:** since WS-4, hidden layers get `display: none` (`body.ws-asleep`) 300 ms after hiding. On show,
   `toggleHidden()` removes `ws-asleep` and `ws-hidden` in the same instant. The layers come back from
   `display: none` already at their final opacity, so the 0.25 s opacity transition never starts. Hiding still fades
@@ -2618,11 +2868,64 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     - Frames don't replay their entrance pop on show. For example, skip the animation while waking
       (`body.ws-waking .ws-frame { animation: none }` for the show), or give `ws-pop` only to newly added frames via a
       class removed after it plays.
+- **Dev notes, round 2 (2026-11-29):**
+  - **Fix:** the entrance pop plays once per frame. When a frame's own `ws-pop` ends (`animationend`, target the
+    frame itself), it gets the class `ws-entered`, and `.ws-frame.ws-entered { animation: none; }`. Coming back from
+    `display: none` then has no animation to restart; the layers' 4-step opacity fade is unchanged. A frame added
+    while the layer is asleep never played its pop, so it still pops in on show, as a new widget should.
+  - **Files:** `shell/runtime.js` (`Instance` constructor: the `animationend` listener next to the `pointerdown`
+    one), `shell/shell.css` (the `.ws-frame.ws-entered` rule under `@keyframes ws-pop`).
+  - **Verified** (isolated instance, port 47860, host paint counter, stock layout clock + sysmon + Mochi; shown via
+    `widgetctl toggle` after 3 s hidden, paints counted over the first second):
+    - stock layout: **5, 5, 5, 7, 6** and 6, 5, 11, 6, 7 (the 11 had a Mochi move in it); empty layer: **5, 5, 5**;
+    - control on the same build (`ws-entered` stripped from the frames before each show): 30, 28, 29, which
+      reproduces QA's 32–35;
+    - `document.getAnimations()` 50 ms after show: only the six stepped layer `opacity` transitions (250 ms,
+      `steps(4)`); no `ws-pop`, no frame transitions. 300 ms after show: none;
+    - `#ws-desk` opacity every 20 ms: `0 … 0 → 0.25 (243 ms) → 0.5 → 0.75 → 1 (432 ms)`, the 4-step fade-in;
+    - a clock added while shown pops (`ws-pop` running, then `ws-entered`); a sysmon added while asleep pops on
+      show;
+    - WS-4: hidden 30 s → **0 paints** in 5 runs of 6 × 5 s samples. One earlier 30 s sample read 14 paints right
+      after re-adding the three widgets; I couldn't reproduce it with the same sequence afterwards (0 every time).
+  - **CPU/GPU** (A/B, 3 × 20 s per side, 5 show/hide cycles per 20 s, alternated; load average 1.3–1.6, another
+    agent's instances running): fix web 3.9–4.5 %, host 2.4–2.7 %, iGPU busy 15–18 %, 64–66 paints; control web
+    6.1–6.9 %, host 3.3–3.7 %, iGPU 19–21 %, 104–111 paints. So about 8 paints, ~0.5 % web and ~0.2 % host per
+    show (CPU averaged over 4 s per cycle).
+- **Review, round 5 (2026-11-29):** code review passes (Ready for QA).
+  - `Instance` constructor: `animationend` on the frame itself, only for `ws-pop`, adds `ws-entered`; the CSS rule
+    `.ws-frame.ws-entered { animation: none }` has specificity (0,2,0), lower than `body.ws-edit .ws-frame`
+    (0,2,1), so the edit-mode wiggle still wins; `.ws-dragging` is unaffected. Nothing resets `el.className` after the
+    constructor (`className = 'ws-frame'` is only set at creation), so the class survives restyling.
+  - A frame created while the layers are `display: none` never gets an `animationend`, so it keeps its pop and plays
+    it on show.
+  - Side effect (an improvement): leaving edit mode used to restart `ws-pop` on every frame (the `animation`
+    property switches back from `ws-wiggle`); entered frames now stay still.
+  - Read: `toggleHidden()` and the stepped transitions are unchanged from round 4.
+- **QA, round 5 (2026-11-29): Accepted.** Isolated instance from the snapshot (port 47875, real window, host paint
+  counter via `WIDGETSYSTEM_PERF_FRAMES`, load average about 1.0–1.3). "First second" = paints from the show to
+  about 1.3 s later (the counter is dumped every 250 ms); shown with `widgetctl toggle` after 3 s hidden.
+  - **Paints after show:** stock layout (clock, sysmon, Mochi): **9, 6, 6, 14, 7** and **6, 5, 5, 5, 5, 6, 5, 5**
+    (median 6; the 14 had Mochi walking); empty layer: **5, 5, 5**. Control on the same build (`ws-entered` stripped
+    from the frames while hidden): **20, 21, 20**. Paints in the 2.5 s after: 0–5.
+  - **Fade-in stays:** `#ws-desk` opacity every 20 ms: `0 (display none) → 0.25 (213 ms) → 0.5 → 0.75 → 1.0 (405 ms)`.
+    `document.getAnimations()` 80 ms after the show: only the six layers' 250 ms `opacity` transitions; none at 1.3 s.
+  - **Frame added while shown** pops (`ws-pop` running) and gets `ws-entered`. **Frame added while hidden** (body
+    `ws-hidden ws-asleep`) has no class, and on show only it plays `ws-pop` plus its opacity/transform transitions;
+    the other four frames don't.
+  - **Hidden costs nothing:** 30 s hidden: **0 paints**.
+  - **No regression (synthetic pointer events inside the instance):**
+    - drag by the titlebar: frame moved 1530 → 1410, `ws-dragging` added and removed;
+    - resize handle: 300 → 340 px wide;
+    - expand: `left/top/width/height` transitions run, then 1854×1048; collapse restores;
+    - edit mode: `ws-wiggle` on all four frames; leaving it leaves no animation at all (no pop replay).
 - **History:**
   - 2026-11-27 · QA · Open · filed during the WS-4 round-3 re-test
   - 2026-11-28 · Dev · In Review · fade-in on show restored (stepped); 0 paints while hidden kept
   - 2026-11-28 · Reviewer · Ready for QA · round 4: 4-step fade-in on show and 0 paints while hidden verified live
   - 2026-11-29 · QA · Reopened · 4-step fade-in plays and hidden stays at 0 paints, but each show replays every frame's unstepped ws-pop entrance animation: 32–35 paints in the first second (stock layout) vs 5 on an empty layer
+  - 2026-11-29 · Dev · In Review · entrance pop plays once per frame (ws-entered after animationend): show costs 5–7 paints in the first second (empty layer 5; control 28–30), hidden still 0
+  - 2026-11-29 · Reviewer · Ready for QA · round 5 code review passes: ws-entered on the frame's own ws-pop end; edit wiggle still wins by specificity
+  - 2026-11-29 · QA · Accepted · show costs 5–9 paints (empty layer 5, control 20), 4-step fade stays, frame added while hidden still pops, hidden 0 paints, drag/resize/expand/edit intact
 
 ## WS-28 · Clicks within ~35 px of a moving creature no longer reach the desktop (32 px region grid)
 - **Type:** Bug (UX) · **Severity:** Low · **Status:** Open · **Reporter:** QA
@@ -2678,7 +2981,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-28 · PM · Open · filed for DS-24 (break reminders)
 
 ## WS-30 · `--solo DIR --port N` crashes: `setup_solo()` is skipped when a port is given
-- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** Reviewer
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** Reviewer
 - **Observation:** `main()` did `args.port = args.port or setup_solo(args)`. With `--port`, the `or` short-circuits, so
   `setup_solo()` never runs: no solo dirs, and `write_solo_config()` fails with
   `AttributeError: 'Namespace' object has no attribute 'solo_manifest'`.
@@ -2693,12 +2996,38 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     - Passes on the fix. Fails on the old line with the `solo_manifest` AttributeError (checked by temporarily
       restoring it).
   - **Files:** `widgetsystem/__main__.py` (`main()` solo branch), `tests/test_solo.py` (new).
+- **Review (2026-11-29):** code review passes.
+  - `main()` now calls `setup_solo(args)` unconditionally and takes its derived port only when `--port` is absent.
+    `setup_solo` also sets the solo dirs, the instance name and `solo_manifest`, which `write_solo_config()` needs, so
+    that was the whole bug. No other path used `args.port or …` before setup.
+  - `tests/test_solo.py` starts a headless solo with `--port`, a throw-away `HOME`, XDG dirs stripped from the
+    environment and its own runtime dir. It checks the runtime file `solo-qa-solo.json`, the explicit port,
+    `ctl.list` (only the solo widget) and the solo `config.json` (`solo: true`, that port), then terminates the
+    process. It never touches the user's folders (`~/.config/widgetsystem*` unchanged afterwards).
+  - Run: 1/1 OK on the snapshot. With `__main__.py` from HEAD it fails with
+    `AttributeError: 'Namespace' object has no attribute 'solo_manifest'`, so the test does discriminate.
+- **QA (2026-11-29): Accepted.**
+  - Live, throw-away `HOME` and runtime dir (no WidgetSystem dirs of the user touched), a solo widget `soloqa`:
+    - `--solo DIR --port 47872` (with the window): serves on 47872, `widgetctl list` shows only the solo widget with
+      one instance, the page's `location.port` is 47872 and it renders the SOLO frame; config in
+      `~/.config/widgetsystem-solo/soloqa/widgetsystem/config.json` of the throw-away HOME with `port: 47872`,
+      `solo: true`, `soloWidget: soloqa`; log in the solo data dir.
+    - Without `--port`: serves on the id-derived port (47980 for `soloqa`), as before.
+    - A second start with the same solo id and another port: "WidgetSystem is already running", exits 1.
+    - `widgetctl quit` with `WIDGETSYSTEM_INSTANCE=solo-soloqa` stops it.
+  - Note, not part of this ticket: no mode removes its runtime file (`<instance>.json` in `XDG_RUNTIME_DIR`) on quit
+    or SIGTERM. `_already_running()` copes by probing the port, so it is harmless, but `widgetctl list` after a quit
+    says "cannot reach" instead of "not running".
+  - Housekeeping slip, mine: the no-`--port` check used the derived port 47980, outside my 47870–47889 range, for
+    6 s in headless mode. Not 47800.
 - **History:**
   - 2026-11-29 · Reviewer · Open · filed (via PM)
   - 2026-11-29 · Dev · In Review · setup_solo always runs; --port only overrides the port; test added
+  - 2026-11-29 · Reviewer · Ready for QA · setup_solo always runs, --port only overrides the port; test passes and fails on the old line
+  - 2026-11-29 · QA · Accepted · live solo with --port serves on it with the solo dirs; without --port the derived port; second start detected
 
 ## WS-31 · After a monitor round trip, a 7D Week Plan goes back off the right edge (WS-7's 'full' fit is forgotten)
-- **Type:** Bug · **Severity:** Medium · **Status:** Open · **Reporter:** QA (seen by the reviewer in WS-6 round 4)
+- **Type:** Bug · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA (seen by the reviewer in WS-6 round 4)
 - **Observation:** `fitAll()` (`shell/runtime.js`, WS-6) clears `cfg.home`/`cfg.fit` when a bigger screen lets a
   frame return home. For a frame WS-7 had shifted with `fit: 'full'` (a Week Plan in 7D), the 'full' mode is then
   gone. Back on the smaller screen, 'screen' mode finds the frame reachable (a strip and the title on screen) and
@@ -2712,8 +3041,69 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - A frame keeps `fit: 'full'` until the user moves or resizes it, so after any screen round trip a 7D Week Plan is
     fully on screen again (PLAN visible) and returns to its home when there is room.
   - WS-6's pull-in and WS-7's home behaviour are unchanged otherwise.
+- **Dev notes (2026-11-29):**
+  - **Fix (`shell/runtime.js`):**
+    - `Instance.fitOnScreen()`: when the frame is back at home, `cfg.home` is dropped but a `'full'` fit is kept.
+      Only `moveTo()` and the end of a user drag/resize clear it ("this is home now"), as before.
+    - `Instance.resize()` sets `cfg.fit = 'full'` itself, not only when the resize had to move the frame. Otherwise
+      a second path had the same bug: 7D switched on the big screen fits without moving, so no fit was stored, and
+      back on the small screen 'screen' mode left it hanging off (reproduced as the control below).
+    - So once a widget sizes itself, every screen change applies the same rule as its resize does: whole on screen
+      when it fits, back at home when there's room. Frames that never resized themselves keep WS-6's 'screen' rule.
+  - **Verified** (isolated instance, port 47860, the real CyberTasks Week Plan registered from its folder, demo data;
+    screen changes simulated like QA: `innerWidth` + `S.host.size.w` + a `resize` event; layer 1854 px):
+    - QA's steps: (1320, 250) → 7D → `{914, 250}`, `fit 'full'`, `home 1320`, PLAN right edge 1721. Screen 2600 →
+      back at 1320, `fit 'full'` kept, `home` dropped. Back to 1854 → `{914, 250}`, right edge 1854, **PLAN at
+      1721**, `home 1320`. Twice more, same result. A shell reload in between also comes back at 914 (it was
+      1320, PLAN at 2085).
+    - PLAN → back at `{1320, 250}`, 330 wide.
+    - 7D switched while on the 2600 screen (fits at 1320) → back to 1854 → `{914, 250}`, PLAN at 1721. Control: the
+      same with `cfg.fit` deleted after the 7D (the old behaviour) → stays at 1320, right edge 2260, PLAN at 2127.
+    - WS-6 unchanged: a 330-wide Week Plan the user parked at x 1700 (right edge 2030) stays there through a
+      1854 → 2600 → 1854 round trip. A user move (`moveTo`) clears `fit`.
+  - **Performance:** no rendering change; a frame moves once per screen change, as before.
+  - **Files:** `shell/runtime.js`: `Instance.resize()` (`cfg.fit = 'full'`), `Instance.fitOnScreen()` (the
+    home/fit line and its comments).
+- **Review (2026-11-29):** code review passes (Ready for QA).
+  - `fitOnScreen()`: when the frame is back at its home, `cfg.home` is dropped and a `'full'` fit stays; any other
+    fit is dropped as before. `moveTo()` and the end of a user drag/resize still `delete cfg.home; delete cfg.fit`.
+  - `resize()` now stores `fit = 'full'` before its `fitOnScreen('full')`, so a widget that sizes itself keeps the
+    "whole on screen, home when there's room" rule even when the resize needed no move (7D on a big screen).
+    The only widget in the snapshots that calls `ctx.frame.resize` is the CyberTasks Week Plan (`week.js`), so the
+    rule change touches nothing else (DeskSprite's `resize()` is its own canvas).
+  - Because the user's drag/resize/`moveTo` clears the fit, WS-6's "parked on purpose stays" is unaffected for frames
+    the user placed.
+- **QA (2026-11-29): Accepted.** Isolated instance (port 47875, real window 1854×1048), the real CyberTasks Week
+  Plan registered from the snapshot's folder (`widgetctl path add`, `widgetctl add cybertasks:week`), demo data.
+  Screen changes simulated as in the earlier rounds (`innerWidth`, `S.host.size.w`, a `resize` event); state read
+  from `cfg` and the PLAN/7D button's `getBoundingClientRect()`.
+  - Round trips: Week Plan at (1320, 250), 330 wide. 7D → `{914, 250}`, 940 wide, `fit 'full'`, `home 1320`, button
+    right edge 1721. Then three times 1854 → 2600 → 1854: at 2600 it is back at 1320 (`fit 'full'` kept, `home`
+    dropped, right edge 2260); at 1854 it is at 914 again, right edge 1854, **PLAN button right edge 1721 (on
+    screen)**, `home 1320`.
+  - Reload at 1854: `{914, 250}`, PLAN at 1721. Another reload after a 2600 visit: the same.
+  - Back to PLAN: `{1320, 250}`, 330 wide, `home` null (the fit stays `'full'` while the user hasn't moved it).
+  - Narrower screen: PLAN at 1320 on a 1500 px screen → pulled to 1170 with `home` 1320 and back to 1320 at 1854.
+  - **WS-6 intact:** a Week Plan the user parked half off screen (`moveTo(1700, 250)`, right edge 2030, `fit` null)
+    stays at 1700 through two 1854 → 2600 → 1854 round trips and a reload.
+  - **User drag or resize clears the fit:** 7D (`fit 'full'`, `home 1320`), then a ctrl-drag of the frame:
+    `{814, 270}`, `home`/`fit` null, and it stays there through 2600 → 1854. A drag of the resize handle: 940 → 910
+    wide, `home`/`fit` null, stays at 914 through a round trip.
 - **History:**
   - 2026-11-29 · QA · Open · filed from the WS-6 re-test (the reviewer's round-4 note, confirmed with the real Week Plan)
+  - 2026-11-29 · Dev · In Review · 'full' fit kept until the user moves/resizes, and set by every widget resize: a 7D Week Plan comes back whole (PLAN at 1721) after 1854→2600→1854 round trips and a reload
+  - 2026-11-29 · Reviewer · Ready for QA · code review passes: full fit kept at home, set by every widget resize, cleared by user move/drag/resize
+  - 2026-11-29 · QA · Accepted · real Week Plan in 7D: 3 round trips 1854→2600→1854 and 2 reloads end whole on screen (PLAN at 1721); parked frame stays; drag/resize clear the fit
+
+## WS-32 · The runtime file isn't removed on quit
+- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA (seen while testing WS-30)
+- **Observation:** in every mode (normal, solo, `--port`), `$XDG_RUNTIME_DIR/<instance>.json` stays after
+  `widgetctl quit`. It's harmless today, because `widgetctl` and `run.sh` check that the instance answers, but a stale
+  file holds a dead port and token.
+- **Acceptance:** a clean quit (`widgetctl quit`, SIGTERM) removes the runtime file, but only if it still names this
+  process (`pid`), so a second instance's file is never deleted. A crash may leave it.
+- **History:**
+  - 2026-11-29 · PM · Open · filed from the QA note
 
 ## Performance notes, round 1 (2026-11-25)
 
