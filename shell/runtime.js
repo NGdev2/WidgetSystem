@@ -369,6 +369,9 @@ class Instance {
     const s = this.size;
     this.cfg.w = Math.round(clamp(w, s.minW || 60, s.maxW || innerWidth));
     this.cfg.h = Math.round(clamp(h, s.minH || 40, s.maxH || innerHeight));
+    // A widget that sizes itself is kept whole on screen from now on, after screen changes too, until the user moves
+    // or resizes it (WS-7, WS-31): 7D on a big screen fits without moving, but must come back whole on a smaller one.
+    this.cfg.fit = 'full';
     const moved = this.fitOnScreen('full');
     this.applyRect();
     if (moved) this.emit('move', { x: this.cfg.x, y: this.cfg.y });
@@ -376,8 +379,9 @@ class Instance {
   }
 
   // Keeps the frame reachable. cfg.home keeps where the user put it, so the frame goes back once that fits again
-  // (7D → PLAN, the bigger monitor returns); cfg.fit remembers which rule moved it.
-  //  'full'   (after a resize, WS-7): the whole frame on screen when it fits.
+  // (7D → PLAN, the bigger monitor returns); cfg.fit remembers which rule applies.
+  //  'full'   (once the widget resized itself, WS-7; kept until the user moves or resizes it, WS-31): the whole
+  //           frame on screen when it fits.
   //  'screen' (boot, monitor or resolution change, WS-6): a frame the user could still reach by dragging (a 40 px
   //           strip and its title row on screen) stays where it is, even if parked half off screen on purpose.
   //           One that can't be reached comes fully on screen, so it (and e.g. Mochi's nest) is easy to find.
@@ -388,7 +392,10 @@ class Instance {
     const keep = mode === 'screen' && reachable;
     const x = Math.round(keep ? home.x : clamp(home.x, 0, Math.max(0, innerWidth - w)));
     const y = Math.round(keep ? home.y : clamp(home.y, 0, Math.max(0, innerHeight - h)));
-    if (x !== home.x || y !== home.y) { this.cfg.home = home; this.cfg.fit = mode; } else { delete this.cfg.home; delete this.cfg.fit; }
+    // Back at home: forget home, but a 'full' fit (WS-7) stays until the user moves or resizes the frame, so a
+    // 7D Week Plan is fitted whole again after the next screen change instead of hanging off the edge (WS-31).
+    if (x !== home.x || y !== home.y) { this.cfg.home = home; this.cfg.fit = mode; }
+    else { delete this.cfg.home; if (this.cfg.fit !== 'full') delete this.cfg.fit; }
     const moved = x !== this.cfg.x || y !== this.cfg.y;
     this.cfg.x = x; this.cfg.y = y;
     return moved;
