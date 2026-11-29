@@ -65,8 +65,9 @@ export function mount(ctx) {
     const p = porch();
     if (p) platforms.push(p);
     if (!pet.ground || pet.dragged) return;
-    // The nest was dragged up too high with Mochi on it: hop onto the porch instead of falling off.
-    if (p && pet.on === ctx.id) goHome();
+    // The nest was dragged up too high with Mochi on it: hop onto the porch instead of falling off. And the other
+    // way round: the nest moved back down, so the porch Mochi stood on is gone: hop onto the nest (WS-26).
+    if ((p && pet.on === ctx.id) || (!p && pet.on === 'porch')) goHome();
     else if (groundY() !== pet.y) wakeLoop();       // the platform under Mochi moved: follow it now
   };
   updatePlatforms();
@@ -74,9 +75,10 @@ export function mount(ctx) {
 
   const floor = () => ctx.desktop.size().h;
   // Highest surface under x at or below y.
-  const support = (x, y) => {
+  // `only`: count just that platform (and the floor), e.g. home while jumping home.
+  const support = (x, y, only = null) => {
     let best = floor();
-    for (const r of platforms) if (x > r.x + 8 && x < r.x + r.w - 8 && r.y >= y - 3 && r.y < best) best = r.y;
+    for (const r of platforms) if ((!only || r.id === only) && x > r.x + 8 && x < r.x + r.w - 8 && r.y >= y - 3 && r.y < best) best = r.y;
     return best;
   };
   const surfaceOf = (y) => platforms.find((r) => Math.abs(r.y - y) < 3 && pet.x > r.x && pet.x < r.x + r.w);
@@ -153,12 +155,17 @@ export function mount(ctx) {
         pet.y += pet.vy * dt + 0.5 * G * dt * dt;   // exact under constant gravity, so jumpTo()'s aim holds (WS-3)
         pet.vy += G * dt;
         if (pet.y < HEAD) { pet.y = HEAD; pet.vy = Math.max(0, pet.vy); }   // bonk: the head stays on screen
-        const s = support(pet.x, prevY);
+        // Jumping home, Mochi passes over other widgets on the way instead of landing on one (WS-26).
+        const s = support(pet.x, prevY, homing ? (porch() ? 'porch' : ctx.id) : null);
         if (pet.vy > 0 && pet.y >= s) {
           pet.y = s; pet.vy = 0; pet.vx = 0; pet.ground = true; pet.on = onAt(s);
           squash(1.25, 0.75);
-          if (homing && (atHome() || --homing === 0)) homing = 0;
-          else if (homing) { const h = homeSpot(); jumpTo(h.x, h.y); }   // home moved meanwhile: hop again
+          if (homing && atHome()) {
+            // Home: stay a while. The rest left from before the hop may be used up, and decide() would then jump
+            // straight off again, often onto the widget next to the nest (WS-26).
+            homing = 0;
+            pet.next = Math.max(pet.next, (10 + Math.random() * 14) / ctx.settings.speed);
+          } else if (homing && --homing) { const h = homeSpot(); jumpTo(h.x, h.y); }   // missed, or home moved: hop again
           if (food) eat();
         }
       } else {
@@ -273,14 +280,18 @@ export function mount(ctx) {
   ctx.on('settings', () => { applyColor(); applySkin(); renderNest(); el.setActorState({ name: ctx.settings.name }); });
   // Mochi adores fsck and follows it around "helping" (which slows fsck down).
   ctx.every(4000, () => {
-    if (pet.sleeping || pet.dragged || !ctx.settings.talk) return;
+    if (pet.sleeping || pet.dragged) return;   // following doesn't depend on "Talks sometimes"; only the chatter does
     const fsck = ctx.desktop.actors().find((a) => a.role === 'repair' && a.layer === 'back' && a.state !== 'sleep');
     if (!fsck) return;
     const fx = fsck.rect.x + fsck.rect.w / 2;
-    if (Math.abs(fx - pet.x) < 300 && Math.random() < 0.5) {
-      pet.target = Math.max(30, Math.min(ctx.desktop.size().w - 30, fx - 40));
+    if (pet.ground && Math.abs(fx - pet.x) < 300 && Math.random() < 0.5) {
+      // Stay on the surface Mochi stands on (porch, nest, another widget), like decide() does: walk to its edge
+      // and watch, rather than walking off and falling (WS-26).
+      const surf = surfaceOf(pet.y);
+      const lo = surf ? surf.x + 14 : 30, hi = surf ? surf.x + surf.w - 14 : ctx.desktop.size().w - 30;
+      pet.target = Math.max(lo, Math.min(hi, fx - 40));
       wakeLoop();
-      if (Math.random() < 0.3) ctx.say(['fsck! hi!', 'can I help?', 'ooh, tape!', 'beep boop'][(Math.random() * 4) | 0], { anchor: el, duration: 1600 });
+      if (ctx.settings.talk && Math.random() < 0.3) ctx.say(['fsck! hi!', 'can I help?', 'ooh, tape!', 'beep boop'][(Math.random() * 4) | 0], { anchor: el, duration: 1600 });
     }
   });
 
