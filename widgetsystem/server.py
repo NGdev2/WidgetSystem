@@ -422,7 +422,7 @@ def serve(app: App):
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True, name="http").start()
     threading.Thread(target=app.watch_loop, daemon=True, name="watch").start()
-    config.RUNTIME_FILE.write_text(json.dumps({"port": app.port, "token": app.token, "pid": os.getpid()}))
+    config.RUNTIME_FILE.write_text(json.dumps({"port": app.port, "token": app.token, "pid": os.getpid(), "log": str(config.LOG_FILE)}))
     os.chmod(config.RUNTIME_FILE, 0o600)
     app.log(f"WidgetSystem serving on http://127.0.0.1:{app.port}/?token={app.token}")
     return httpd

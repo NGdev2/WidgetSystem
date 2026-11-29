@@ -1160,7 +1160,8 @@ async function boot() {
   }
 
   let cfgs = st.layout?.instances;
-  if (!cfgs) {
+  // Solo mode has no launcher to add the widget back, so an empty layout means "start fresh" there (WS-15).
+  if (!cfgs || (S.config.solo && !cfgs.length)) {
     for (const d of defaultLayout()) await addInstance(d.widget, { x: d.x, y: d.y });
   } else {
     for (const cfg of cfgs) {
