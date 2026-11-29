@@ -64,7 +64,8 @@ def main():
     ap.add_argument("--theme", help="solo: theme id (default: the widget's \"theme\" or night-cron)")
     args = ap.parse_args()
     if args.solo:
-        args.port = args.port or setup_solo(args)
+        port = setup_solo(args)          # always: it also sets the solo dirs and reads the manifest (WS-30)
+        args.port = args.port or port
     global config
     from . import config as _config
     config = _config
