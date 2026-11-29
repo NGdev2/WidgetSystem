@@ -874,8 +874,11 @@ function frameMenu(inst, x, y) {
     m.expandable ? { icon: inst.cfg.expanded ? '⤡' : '⤢', label: inst.cfg.expanded ? 'Exit full screen' : 'Expand to full screen', action: () => inst.toggleExpand() } : null,
     m.settings?.length ? { icon: '⚙', label: 'Settings…', action: () => openSettings(inst) } : null,
     { kind: 'label', label: 'Look' },
+    // A theme lists the looks that differ in it (Night Cron's glass is already nearly opaque, so Solid looked the
+    // same, WS-18); the instance's current look always stays visible.
     { kind: 'seg', value: s.look, onChange: (v) => inst.setStyle({ look: v }),
-      options: [{ label: 'Glass', value: 'glass' }, { label: 'Tint', value: 'tint' }, { label: 'Solid', value: 'solid' }, { label: 'Clear', value: 'clear' }] },
+      options: [{ label: 'Glass', value: 'glass' }, { label: 'Tint', value: 'tint' }, { label: 'Solid', value: 'solid' }, { label: 'Clear', value: 'clear' }]
+        .filter((o) => !S.themePack.looks || S.themePack.looks.includes(o.value) || o.value === s.look) },
     { kind: 'seg', value: `${!!s.showTitle}|${!!s.border}`, onChange: (v) => inst.setStyle({ showTitle: v[0] === 't', border: v.endsWith('true') }),
       options: [{ label: 'Title', value: `${!s.showTitle}|${!!s.border}` }, { label: 'Border', value: `${!!s.showTitle}|${!s.border}` }]
         .map((o, i) => ({ ...o, label: (i === 0 ? s.showTitle : s.border) ? `✓ ${o.label}` : o.label })) },
@@ -896,9 +899,10 @@ function launcherMenu(e, el) {
     { icon: '⬢', label: 'Navigator…', action: showNavigator },
     { icon: '✎', label: S.edit ? 'Finish editing' : 'Edit widgets', action: () => setEdit(!S.edit) },
     { icon: S.hidden ? '◉' : '◌', label: S.hidden ? 'Show widgets' : 'Hide widgets', action: toggleHidden },
-    { icon: S.config.tears !== false ? '☑' : '☐', label: 'Characters may tear full-screen widgets', action: () => {
+    { icon: S.config.tears !== false ? '☑' : '☐', label: 'Characters may tear full-screen widgets', keepOpen: true, action: () => {
       S.config.tears = S.config.tears === false;
       call('config.set', { key: 'tears', value: S.config.tears });
+      return { icon: S.config.tears ? '☑' : '☐' };   // the menu stays open, so the change is visible (WS-18)
     } },
     { kind: 'label', label: 'Theme' },
     { kind: 'seg', value: S.themePack.id, onChange: (id) => call('theme.set', { id }),

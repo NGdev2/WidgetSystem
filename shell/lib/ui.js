@@ -61,10 +61,17 @@ export function menu(x, y, items, opts = {}) {
       el.append(seg);
       continue;
     }
+    // keepOpen: a toggle that stays open and updates in place; its action returns the new {icon, label} (WS-18).
+    const ico = h('span', { class: 'ico' }, it.icon || ''), lab = h('span', {}, it.label);
     el.append(h('div', {
       class: 'ws-menu-item' + (it.danger ? ' danger' : ''),
-      onclick: () => { closeModal(); it.action?.(); },
-    }, h('span', { class: 'ico' }, it.icon || ''), h('span', {}, it.label)));
+      onclick: () => {
+        if (!it.keepOpen) { closeModal(); it.action?.(); return; }
+        const next = it.action?.() || {};
+        if (next.icon != null) ico.textContent = next.icon;
+        if (next.label != null) lab.textContent = next.label;
+      },
+    }, ico, lab));
   }
   openModal(el, opts);
   const r = { width: el.offsetWidth, height: el.offsetHeight };   // layout size: the pop-in animation scales the box
@@ -86,7 +93,7 @@ export function gallery(widgets, onAdd, opts = {}) {
   const entries = widgets.flatMap((w) => (w.variants?.length
     ? w.variants.map((v) => ({ w, variant: v.id, name: v.name, description: v.description, icon: v.icon }))
     : [{ w, variant: null, name: w.name, description: w.description, icon: w.icon }]))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));   // "fsck" among the f's, not after "System" (WS-18)
   let asking = null;   // the entry whose newest copy waits for "Remove" (it has saved data)
   const render = () => list.replaceChildren(...entries.map(card));
   const add = (e) => { Promise.resolve(onAdd(e.w, e.variant)).then(render); render(); };
@@ -129,7 +136,14 @@ export function settingsDialog(title, fields, values, onSave) {
     const v = values[f.key] ?? f.default;
     let input;
     if (f.type === 'boolean') input = h('input', { type: 'checkbox', checked: !!v });
-    else if (f.type === 'number') input = h('input', { type: f.min != null && f.max != null ? 'range' : 'number', min: f.min, max: f.max, step: f.step ?? 1, value: v });
+    else if (f.type === 'number' && f.min != null && f.max != null) {
+      // A range slider shows its value next to it (WS-18).
+      const out = h('output', { class: 'ws-field-val' }, String(v));
+      input = h('input', { type: 'range', min: f.min, max: f.max, step: f.step ?? 1, value: v });
+      input.addEventListener('input', () => { out.textContent = input.value; });
+      inputs[f.key] = [f, input];
+      return h('label', { class: 'ws-field' }, h('span', {}, f.label || f.key), h('span', { class: 'ws-field-range' }, input, out));
+    } else if (f.type === 'number') input = h('input', { type: 'number', min: f.min, max: f.max, step: f.step ?? 1, value: v });
     else if (f.type === 'select') input = h('select', {}, (f.options || []).map((o) => {
       const val = typeof o === 'object' ? o.value : o;
       return h('option', { value: val, selected: String(val) === String(v) }, typeof o === 'object' ? o.label : o);

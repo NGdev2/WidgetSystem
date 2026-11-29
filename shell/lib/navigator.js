@@ -98,7 +98,8 @@ function filteredOn(tab) {
   const q = st.q.trim().toLowerCase();
   return visibleOn(tab)
     .filter((w) => !q || [w.name, w.id, w.description, w.author, ...(w.tags || [])].join(' ').toLowerCase().includes(q))
-    .sort((a, b) => (a.private - b.private) || a.name.localeCompare(b.name));
+    // case-insensitive: WebKit's localeCompare orders by code point here, so "fsck" came after "System" (WS-18)
+    .sort((a, b) => (a.private - b.private) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 }
 
 function statusOf(w) {
