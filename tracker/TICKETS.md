@@ -2014,6 +2014,28 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     0 paints. Single samples, so roughly +0.3 web and ~0 host (QA's round 3: +0.68 / +0.27, 0.49 paints/s).
   - The 8 fps waddle wasn't judged by eye here (no screen recording); the move frames above are the waddle steps.
   - **Files:** as in round 4 above (`widgets/pet/main.js` `decide()`, the `step()` drawing block, the 250 ms timer).
+- **Review + QA (2026-11-29, in progress; paused for the usage limit; snapshot snap11, uncommitted tree):**
+  - **Verified in code (review):** `setText` writes only on change; asleep skips `decide()` and sets `data-z="1"` once; the
+    8 fps stepped waddle always draws the final pose (`settled()` makes it due) and the loop stops when settled; stats are
+    saved on the first life tick and then every 12th (`st.t` kept in memory, so decay stays consistent after a remount or quit);
+    `ui.onModalChange` fires after `modal` is set/cleared, so the `{full: true}` region goes out within 16 ms of open/close;
+    region poll is gated on interactive overlays (+ a once-a-second tick), `HOST === 'browser'` returns early, hidden skips
+    creature rects, a removed creature's rows are in a WeakMap (no leak). No new timers beyond the permanent 120 ms interval.
+  - **Measured live (isolated instance, Mochi alone, hour real = 15:xx daytime, 25 s settle, 300 s each, host paint counter
+    + X shape polled at 20 Hz, web+host CPU from /proc):**
+
+    | run | nest | paints/s | web % | host % | region calls/s | load avg (start-end) |
+    |---|---|---|---|---|---|---|
+    | 1 | (60, 798) | 0.41 | 0.99 | 1.10 | 0.173 | 1.20 - 1.39 |
+    | 2 | (700, 600) | 0.457 | 0.94 | 1.10 | 0.143 | 1.44 - 0.95 |
+    | 3 | (60, 798) | 0.487 | 0.95 | 1.10 | 0.150 | 1.02 - 1.22 |
+
+    Mean 0.45 paints/s (< 0.5), whole system 1.2 cores busy. Run 4 was cut short. X shape changes equal region calls
+    (0.14-0.17/s), so every call changes the shape and none are redundant.
+  - **Not done yet:** asleep run (0 paints, web/host CPU), 4th shown run, modal-open latency in the X shape (menu, context
+    menu, help, gallery, Navigator), synthetic drag of Mochi (region covers it), feed / wake / porch / fsck-follow
+    regression pass, a bob-in-place sweep, `tests/` run.
+  - **Code concern (see WS-28):** the stale-rows slack can keep a larger region than intended after a vertical move.
 - **History:**
   - 2026-11-25 · QA · Open · filed
   - 2026-11-25 · Dev · In Progress · paced ctx.raf, grid-snapped region, Mochi write guards; 5.7 → 3.25 points, region left
@@ -2928,7 +2950,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · show costs 5–9 paints (empty layer 5, control 20), 4-step fade stays, frame added while hidden still pops, hidden 0 paints, drag/resize/expand/edit intact
 
 ## WS-28 · Clicks within ~35 px of a moving creature no longer reach the desktop (32 px region grid)
-- **Type:** Bug (UX) · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug (UX) · **Severity:** Low · **Status:** In Review · **Reporter:** QA
 - **Observation:** since WS-19, `updateRegion()` (`shell/runtime.js`) pads interactive overlays by 10 px and snaps
   them outward to a 32 px grid. The input region around a creature is up to ~42 px wider than the creature on each
   side; it was 10 px. Clicks in that band land on the widget layer (and do nothing) instead of the desktop. App
@@ -2949,9 +2971,50 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     CPU, rAF available.
   - **Check:** the band from the X input shape (QA's method); acceptance is ≤ ~20 px and ≤ ~0.3 updates/s.
   - Keep it in its own hunk: the `addSnapped` lines belong to WS-19's uncommitted region work.
+- **Dev notes (2026-11-29):**
+  - **Fix (`shell/runtime.js` `updateRegion()`):**
+    - interactive overlays snap to a **16 px grid with a 5 px pad** (was 32 px and 10 px), so the band around a
+      creature is 5–20 px (was up to ~42);
+    - **found while measuring:** on a 16 px grid, Mochi's 3 px waddle bob flips the top grid row on every step
+      wherever its padded top edge sits within 3 px below a grid line (the floor of this 1048 px layer is one such
+      spot): ~8 region updates/s while it walks there. Rows now have slack: `addSnapped()` keeps an element's
+      previous rows while it stays inside them with at least 1 px of its pad (`snappedRows`, a WeakMap per
+      element). Columns are always fresh. So a creature that only bobs in place never changes the region; any real
+      move still updates it within a tick. Worst case the top band is 22 px for a while after a bob (rows from the
+      raised pose).
+  - **Measured** (isolated instance, port 47861, Mochi alone, region updates counted by wrapping `fetch` for
+    `host.inputRegion`; the input shape read from the window with `XShapeGetRectangles`, QA's method):
+    - **Bob in place** (Mochi asleep, so it doesn't move by itself; its transform toggled 3 px up and down at 8 Hz
+      for 10 s at six feet heights 1048…1028): fix **0, 0, 0, 0, 0, 1** updates (the 1 is the first move to the new
+      height); control (the same build with the slack disabled) **79, 1, 1, 79, 79, 1**.
+    - **Natural behaviour on the floor**, 180 s per run, alternated (control, fix, control, fix): region updates
+      0.20 / **0.21** / 0.27 / **0.11** per second (≤ 0.3: Mochi rests 10–24 s between short trips). Web/host CPU
+      was the same within noise (control 1.26 / 1.37 %, fix 1.28 / 1.43 % and 1.18 / 1.27 %; one control CPU sample
+      was invalid). Load average 1.0–4.0 (the 4.0 was a short spike in control 2).
+    - **Band** from the X input shape, Mochi on the floor, fix run 2 (263 samples every 0.5 s): left **5–21**, right
+      **5–20**, top **3–6**, bottom **8–11** px (QA: 34 left, 38 right, 35 above). Earlier fix run 1 had larger
+      numbers only in samples where Mochi stood next to its nest and the two shapes merged.
+  - **Files:** `shell/runtime.js` (`snappedRows` above `updateRegion()`; in `updateRegion()` the `G = 16`
+    `addSnapped(el, pad)` helper and its call with pad 5). The 120 ms poll gating and `ui.onModalChange` in the same
+    area are WS-19's lines.
+- **Review + QA (2026-11-29, in progress; paused for the usage limit; snapshot snap11, uncommitted tree):**
+  - **Measured live (same three 300 s runs as WS-19, Mochi walking naturally):** region updates 0.173 / 0.143 / 0.150 per
+    second (acceptance <= 0.3), X shape changes identical, so each update is a real change.
+  - **Finding (code, simulated, not yet confirmed live): the row slack in `addSnapped` has no upper bound.** The previous rows are
+    kept while the element stays inside them with >= 1 px of pad. A creature that moves vertically by up to ~19 px after
+    its rows were computed keeps those rows, so the band on the far side grows from 5-20 px up to 39 px (worst case from a
+    node simulation of the grid logic, creature height 56, shift 19 px). It persists until the creature leaves the rows,
+    for example after a landing from a short hop. The same keep-rows rule would also hold a much taller region if an
+    interactive overlay ever shrank (new rect inside the old rows). Suggested fix: keep the previous rows only if they
+    differ from the fresh rows by at most one grid step (`|y - prev[0]| <= G && |y1 - prev[1]| <= G`), which still absorbs
+    the 3 px bob and caps the band at ~25 px.
+  - **Not done yet:** live band measurement (walking on the floor and after hops, 0.5 s samples), the bob-in-place sweep
+    (20 heights x 6 s), creatures at the screen edges (negative / over-wide rects), several creatures (fsck + Mochi).
+    Dragging was only to be tested with synthetic pointer events from the page, not real input.
 - **History:**
   - 2026-11-28 · QA · Open · filed from the WS-19 round-3 re-test
   - 2026-11-28 · Dev · Open · not started; plan noted
+  - 2026-11-29 · Dev · In Review · 16 px grid + 5 px pad (band 5–21 px on the floor) and row slack so a bobbing creature doesn't resend the region (bob test 0 vs 79 updates/10 s); walking Mochi 0.11–0.21 updates/s
 
 ## WS-29 · Host services for break reminders: idle time, focused window, drawing above apps
 - **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM), for DS-24
@@ -3096,14 +3159,41 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · real Week Plan in 7D: 3 round trips 1854→2600→1854 and 2 reloads end whole on screen (PLAN at 1721); parked frame stays; drag/resize clear the fit
 
 ## WS-32 · The runtime file isn't removed on quit
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA (seen while testing WS-30)
+- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA (seen while testing WS-30)
 - **Observation:** in every mode (normal, solo, `--port`), `$XDG_RUNTIME_DIR/<instance>.json` stays after
   `widgetctl quit`. It's harmless today, because `widgetctl` and `run.sh` check that the instance answers, but a stale
   file holds a dead port and token.
 - **Acceptance:** a clean quit (`widgetctl quit`, SIGTERM) removes the runtime file, but only if it still names this
   process (`pid`), so a second instance's file is never deleted. A crash may leave it.
+- **Dev notes (2026-11-29):**
+  - **Fix (`widgetsystem/server.py`):** new `remove_runtime_file()` deletes `config.RUNTIME_FILE` only if its `pid`
+    is this process (a second instance's file is left alone; a missing or unreadable file is ignored). `serve()`
+    registers it with `atexit` right after writing the file, which covers the GTK quit (`Gtk.main_quit` → `main()`
+    returns), SIGTERM (the existing handler calls `sys.exit(0)`) and Ctrl+C in headless mode. Headless `ctl.quit`
+    ends with `os._exit(0)`, which skips atexit, so it calls `remove_runtime_file()` first. A crash may leave the
+    file, as the acceptance allows. Solo mode uses the same `serve()`, so its `solo-<id>.json` is covered too.
+  - **Test:** new `tests/test_runtime_file.py` (headless, throw-away HOME/XDG, free port): `ctl.quit` removes the
+    file; SIGTERM removes it; a file rewritten with another pid survives the quit unchanged. 3/3 pass; the first two
+    fail on HEAD's `server.py` (checked in a scratch copy). `test_permissions.py` and `test_solo.py` pass.
+  - **Live (GTK host, isolated instance, port 47861):** old code: the file stayed after `widgetctl quit`. New code:
+    gone after `widgetctl quit`, gone after `kill -TERM` (no traceback in the log), and kept when its `pid` was
+    changed to another process before the quit. The process exited each time.
+  - **Files:** `widgetsystem/server.py` (`import atexit`; `remove_runtime_file()` above `serve()`; the
+    `atexit.register` line in `serve()`; the headless branch of `ctl.quit`), `tests/test_runtime_file.py` (new).
+- **Review + QA (2026-11-29, in progress; paused for the usage limit; code read from snap12, live check on snap11 which has the same server.py hunks):**
+  - **Verified:** `widgetctl quit` on a GTK instance (port 47871) removed `<instance>.json` from the runtime dir (the dir held
+    only dconf, pulse and the frames file afterwards); the process exited. Code: `remove_runtime_file()` compares the file's
+    `pid` with `os.getpid()` and ignores missing/unreadable files; it is registered with `atexit` only after `serve()`
+    writes the file, and `_already_running` exits before that, so a refused second start never removes the first instance's file;
+    headless `ctl.quit` calls it before `os._exit(0)`.
+  - **Small gap (non-blocking):** the SIGTERM handler is installed after `serve()`, so a SIGTERM in that short window
+    kills the process with the default action and leaves the file (allowed by the acceptance: a crash may leave it).
+  - **Not done yet:** SIGTERM on a GTK instance, a file naming another pid, SIGKILL then `widgetctl`/`run.sh` coping, solo mode
+    (needs a scratch HOME because `setup_solo` writes under the home dir), and running `tests/test_runtime_file.py`,
+    `test_permissions.py`, `test_solo.py`.
 - **History:**
   - 2026-11-29 · PM · Open · filed from the QA note
+  - 2026-11-29 · Dev · In Review · a clean quit (ctl.quit, SIGTERM, headless or GTK) removes the runtime file if it still names this pid; test added
 
 ## Performance notes, round 1 (2026-11-25)
 
