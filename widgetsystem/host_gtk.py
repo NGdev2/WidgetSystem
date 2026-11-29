@@ -56,7 +56,13 @@ class GtkHost:
         settings.set_enable_developer_extras(True)
         settings.set_enable_write_console_messages_to_stdout(app.debug)
         settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
-        self.view = WebKit2.WebView.new_with_settings(settings)
+        # WebKit's own storage (localStorage, HTTP cache) in WidgetSystem's folders, not in "$XDG_DATA_HOME/<program
+        # name>" (`__main__.py` under python -m, shared with any such app). Solo mode thus stays separate without
+        # overriding XDG_DATA_HOME (WS-11, WS-18 item 7).
+        from . import config
+        data = WebKit2.WebsiteDataManager(base_data_directory=str(config.DATA_DIR / "webkit"),
+                                          base_cache_directory=str(config.CACHE_DIR / "webkit"))
+        self.view = WebKit2.WebView(web_context=WebKit2.WebContext.new_with_website_data_manager(data), settings=settings)
         self.view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
         self.view.connect("context-menu", lambda *_: True)  # the shell draws its own menus
         self.view.connect("web-process-terminated", self._on_crash)

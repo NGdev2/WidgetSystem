@@ -30,8 +30,12 @@ def setup_solo(args):
     manifest = json.loads((wdir / "widget.json").read_text())
     wid = manifest.get("id") or wdir.name
     home = Path.home()
-    os.environ["XDG_CONFIG_HOME"] = str(home / ".config" / "widgetsystem-solo" / wid)
-    os.environ["XDG_DATA_HOME"] = str(home / ".local/share" / "widgetsystem-solo" / wid)
+    # Only WidgetSystem's own folders move (config.py reads these; same places as before). The process keeps the
+    # user's XDG dirs, so gsettings/dconf (wallpaper, dark mode), the icon theme and .desktop files are the user's
+    # (WS-11): overriding XDG_CONFIG_HOME made dconf read an empty database.
+    os.environ["WIDGETSYSTEM_CONFIG_DIR"] = str(home / ".config" / "widgetsystem-solo" / wid / "widgetsystem")
+    os.environ["WIDGETSYSTEM_DATA_DIR"] = str(home / ".local/share" / "widgetsystem-solo" / wid / "widgetsystem")
+    os.environ["WIDGETSYSTEM_CACHE_DIR"] = str(home / ".cache" / "widgetsystem-solo" / wid)
     os.environ["WIDGETSYSTEM_INSTANCE"] = f"solo-{wid}"
     args.solo_dir, args.solo_id, args.solo_manifest = wdir, wid, manifest
     return 47810 + int(hashlib.sha1(wid.encode()).hexdigest(), 16) % 190

@@ -9,8 +9,10 @@ SHELL_DIR = REPO / "shell"
 THEMES_DIR = REPO / "themes"
 BUILTIN_WIDGETS = REPO / "widgets"
 
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "widgetsystem"
-DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "widgetsystem"
+# Solo mode sets WIDGETSYSTEM_*_DIR instead of changing XDG_* for the whole process (WS-11).
+CONFIG_DIR = Path(os.environ.get("WIDGETSYSTEM_CONFIG_DIR") or Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "widgetsystem")
+DATA_DIR = Path(os.environ.get("WIDGETSYSTEM_DATA_DIR") or Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "widgetsystem")
+CACHE_DIR = Path(os.environ.get("WIDGETSYSTEM_CACHE_DIR") or Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "widgetsystem")
 USER_WIDGETS = DATA_DIR / "widgets"
 STORAGE_DIR = DATA_DIR / "storage"
 LOG_FILE = DATA_DIR / "widgetsystem.log"
