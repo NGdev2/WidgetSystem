@@ -298,7 +298,7 @@ Collapsing the sheet clears all tears. Users can switch tears off in the ✦ men
 |---|---|---|
 | `notify(title, body)` | — | native desktop notification |
 | `stats()` | — | `{cpu, mem:{used,total,percent}, battery:{percent,status}\|null, load, uptime, temp, net:{rx,tx}, disk:{used,total,percent}}` |
-| `open(url)` | — | open a URL or file with the default app |
+| `open(url)` | — | open an `http(s)://` link, a `mailto:` link (only `to`, `cc`, `bcc`, `subject`, `body`, separated by `&`; no `#`, no line breaks in the fields), or a folder (an absolute path or a `file://` URL; spaces are fine), with the default app. Files are refused (opening one could launch it). Control characters are refused everywhere, and spaces in links (encode them as `%20`) |
 | `fetch(url, {method, headers, body})` | `network` | server-side fetch (no CORS limits). Returns `{status, headers, text}` |
 | `run(cmd, {timeout})` | `shell` | runs a shell command. Returns `{code, stdout, stderr}` |
 | `apps()` | — | installed apps: `[{id, name, comment, categories, icon, iconUrl}]` (read-only) |

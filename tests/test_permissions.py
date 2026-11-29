@@ -109,6 +109,81 @@ class PermissionBinding(unittest.TestCase):
         self.assertDenied(self.api("run", {"cmd": "echo old", "cap": new}), "shell")
         self.assertTrue(self.api("run", {"cmd": "true", "cap": newer})["ok"])
 
+    def open_calls(self, url):
+        """Call `open` with xdg-open patched out: returns (api result, the argument xdg-open would get or None)."""
+        import widgetsystem.server as srv
+        seen, real = [], srv.subprocess.Popen
+        srv.subprocess.Popen = lambda argv, **kw: seen.append(argv)
+        try:
+            r = self.api("open", {"url": url})
+        finally:
+            srv.subprocess.Popen = real
+        return r, (seen[0][1] if seen else None)
+
+    def test_open_refuses_files(self):
+        # WS-21: xdg-open on a .desktop file, a script or an executable may launch it. Only links and folders.
+        base = Path(TMP.name) / "open"
+        base.mkdir(exist_ok=True)
+        desktop = base / "evil.desktop"
+        desktop.write_text("[Desktop Entry]\nType=Application\nExec=true\n")
+        (base / "d").write_text("a file named d")            # next to a folder named "d#"
+        (base / "d#").mkdir(exist_ok=True)
+        (base / "q").write_text("a file named q")            # next to a folder named "q?x"
+        (base / "q?x").mkdir(exist_ok=True)
+        (base / "link-to-file").symlink_to(desktop)
+        refused = [str(desktop), f"file://{desktop}", "/bin/true", "javascript:alert(1)", "-x", "relative/dir",
+                   "smb://host/share", "http:/no-host", f"file://{base}/link-to-file",
+                   # gio reads '#' and '?' in a file: URI as fragment and query: these name the files d and q
+                   f"file://{base}/d#", f"file://{base}/q?x", f"file://{base}/d%23#", f"file://host{base}",
+                   "file:///tmp/%00", "mailto:a@example.org?attach=/etc/passwd",
+                   "mailto:a@example.org?subject=hi&Attachment=~/.ssh/id_rsa",
+                   # review round 4: urlparse strips/drops these, but xdg-open would get the raw string (a local path)
+                   f" http://x/../..{desktop}", f"\thttp://x/../..{desktop}", f"ht\ttp://x/../..{desktop}",
+                   f"h\nttp://x/../..{desktop}", f"\x0chttp://x{desktop}", "https://example.org/a\x7f",
+                   "mailto:a@example.org?subject=hi&body=line1\nattach=/etc/passwd",
+                   # a fragment can hide parameters from the filter
+                   "mailto:a@example.org?subject=hi#&attach=/etc/passwd", "mailto:a@example.org#?attach=/etc/passwd",
+                   # relative file: paths
+                   "file:sub", "file:",
+                   # review/QA round 5: a decoded newline in a folder path, CR/LF in mailto fields, ';' separators,
+                   # a malformed host, and spaces in links (folders may have them, links may not)
+                   f"file://{base}/nl%0Ax", f"file://{base}/nl%0ax", "mailto:a@example.org?subject=hi%0d%0aBcc:e@x",
+                   "mailto:a@example.org%0Abcc:e@x", "mailto:a@example.org?subject=hi;attach=/etc/passwd",
+                   "http://[", "https://[::1", "http://x/a b", "mailto:a@example.org?subject=a b",
+                   f"file: http://x/../..{desktop}"]
+        (base / "nl\nx").mkdir(exist_ok=True)   # so the %0A cases are refused for the newline, not a missing folder
+        for url in refused:
+            r, arg = self.open_calls(url)
+            self.assertFalse(r["ok"], url)
+            self.assertIn("PermissionError: open:", r["error"])
+            self.assertIsNone(arg, url)
+
+    def test_open_passes_exactly_the_checked_target(self):
+        base = Path(TMP.name) / "open2"
+        (base / "d#").mkdir(parents=True, exist_ok=True)
+        (base / "d").write_text("a file named d")
+        (base / "real").mkdir(exist_ok=True)
+        (base / "link-to-dir").symlink_to(base / "real")
+        real = lambda p: os.path.realpath(p)   # noqa: E731
+        cases = {
+            str(base / "d#"): real(base / "d#"),                         # a plain path: '#' is just a character
+            f"file://{base}/d%23": real(base / "d#"),                    # percent-encoded '#': the folder, as a path
+            f"file://localhost{base}/real": real(base / "real"),
+            f"file://LOCALHOST{base}/real": real(base / "real"),
+            f"file://{base}/link-to-dir": real(base / "real"),           # symlinks resolve to the folder
+            "https://example.org/a?b#c": "https://example.org/a?b#c",    # web links unchanged
+            "mailto:a@example.org?subject=hi&body=x": "mailto:a@example.org?subject=hi&body=x",
+            # QA round 5: the Navigator sends a dev folder's raw path, and folders often have spaces ("My Widgets")
+            str(base / "My Widgets"): real(base / "My Widgets"),
+            f"file://{base}/My%20Widgets": real(base / "My Widgets"),
+            f"file://{base}/My Widgets": real(base / "My Widgets"),
+        }
+        (base / "My Widgets").mkdir(exist_ok=True)
+        for url, want in cases.items():
+            r, arg = self.open_calls(url)
+            self.assertTrue(r["ok"], (url, r))
+            self.assertEqual(arg, want, url)
+
     def test_grant_for_unknown_widget_fails(self):
         self.assertFalse(self.api("instance.grant", {"instance": "x-1", "widget": "nope"})["ok"])
 

@@ -33,6 +33,67 @@ def _gsettings(schema, key):
         return None
 
 
+MAILTO_PARAMS = {"to", "cc", "bcc", "subject", "body"}
+
+
+def _open_target(url):
+    """What `open` may hand to xdg-open: web links, plain mail links, or a folder (the Navigator's "Open folder").
+    Never a file: xdg-open on a .desktop file, a script or an executable may launch it, which would be `run` without
+    the permission (WS-21). A folder is passed as its resolved plain path, exactly what was checked: gio reads `#`
+    and `?` in a file: URI as fragment and query, so a checked `file:///x/d#` could open the file `/x/d`."""
+    # urlparse strips leading spaces/control characters and drops tabs and newlines, but xdg-open would get the raw
+    # string: " http://x/../../f" is a relative *path* to gio. Control characters are refused everywhere; a space
+    # only in a folder (an absolute path or a file: URL, "My Widgets"), which goes to xdg-open as one argument
+    # starting with '/'. A link encodes spaces as %20.
+    if any(c < " " or c == "\x7f" for c in url):
+        raise PermissionError("open: no control characters")
+    folder_form = url.startswith("/") or url[:5].lower() == "file:"
+    if " " in url and not folder_form:
+        raise PermissionError("open: no spaces in links (encode them as %20)")
+    try:
+        u = urlparse(url)
+    except ValueError:   # e.g. "http://[": a malformed IPv6 host
+        raise PermissionError("open: not a valid link") from None
+    scheme = u.scheme.lower()
+    if scheme in ("http", "https") and u.netloc:
+        return url
+    if scheme == "mailto":
+        # Only addresses, subject and body: some mail clients attach local files for ?attach=… (exfiltration). No
+        # fragment either: a client that splits the raw string on ? and & would see parameters hidden after '#'.
+        if u.fragment or "#" in url:
+            raise PermissionError("open: mailto: links can't have a fragment")
+        # ';' is a parameter separator to some clients (parse_qs splits only on '&'), so it could hide an attach.
+        if ";" in u.query:
+            raise PermissionError("open: mailto: parameters are separated by '&' only")
+        params = parse_qs(u.query, keep_blank_values=True)
+        if any(k.lower() not in MAILTO_PARAMS for k in params):
+            raise PermissionError("open: mailto: links may only carry to, cc, bcc, subject and body")
+        # A decoded CR/LF (or other control character) in an address or value could inject a mail header.
+        if any(c < " " or c == "\x7f" for v in [unquote(u.path), *(x for vs in params.values() for x in vs)] for c in v):
+            raise PermissionError("open: mailto: fields can't contain line breaks or control characters")
+        return url
+    if scheme == "file":
+        if u.netloc.lower() not in ("", "localhost") or u.query or u.fragment or "?" in url or "#" in url:
+            raise PermissionError("open: a file:// folder URL can't have a host, query or fragment")
+        path = unquote(u.path)
+        if any(c < " " or c == "\x7f" for c in path):   # %0A etc.: the same rule as a bare path
+            raise PermissionError("open: no control characters")
+        if not path.startswith("/"):   # file:sub would be relative to the host's working directory
+            raise PermissionError("open: only http(s) and mailto: links, or a folder")
+    elif not scheme and url.startswith("/"):
+        path = url
+    else:
+        raise PermissionError("open: only http(s) and mailto: links, or a folder")
+    try:
+        real = os.path.realpath(path)
+        ok = os.path.isdir(real)
+    except (OSError, ValueError):   # e.g. an embedded NUL
+        ok = False
+    if not ok:
+        raise PermissionError("open: only http(s) and mailto: links, or a folder")
+    return real
+
+
 def themes_list():
     """Every folder in themes/ with a theme.json."""
     out = []
@@ -226,7 +287,7 @@ class App:
                 self.host.focus()
             return bool(self.host)
         if method == "open":
-            subprocess.Popen(["xdg-open", str(p["url"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(["xdg-open", _open_target(str(p["url"]))], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True
         if method == "run":
             self._require_perm(p, "shell")
