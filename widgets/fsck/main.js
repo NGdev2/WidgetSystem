@@ -198,12 +198,21 @@ export function mount(ctx) {
   }
   function setState(stat, led) { setLook({ stat, led: led || look.led }); el.setActorState({ state: { S: 'sleep', R: 'run', D: 'work', T: 'stopped', Z: 'crashed' }[stat] }); renderDock(); }
 
-  // Home is on top of the dock; when the dock sits at the screen top, fsck stands beside it instead.
+  // Home is on top of the dock. When the dock sits at the screen top, fsck stands beside it instead, on a spot
+  // where it covers no other widget (WS-20): the right side, the left side, then under the dock (centre, left
+  // end, right end). If all are taken it sleeps inside its own dock, so it never covers anyone else.
   function dockSpot() {
     const r = ctx.frame.getRect();
     if (r.y >= H + 8) return { x: r.x + r.w / 2, y: r.y };
-    const right = r.x + r.w + W / 2 - 6 < ctx.desktop.size().w - W / 2;
-    return { x: right ? r.x + r.w + W / 2 - 6 : r.x - W / 2 + 6, y: r.y + r.h };
+    const { w: sw, h: sh } = ctx.desktop.size(), bottom = r.y + r.h, under = bottom + H + 4;
+    const others = ctx.desktop.widgets().filter((w) => w.id !== ctx.id && !w.expanded).map((w) => w.rect);
+    const free = ({ x, y }) => x - W / 2 >= 0 && x + W / 2 <= sw && y <= sh
+      && !others.some((o) => x - W / 2 < o.x + o.w && x + W / 2 > o.x && y - H < o.y + o.h && y > o.y);
+    const spots = [
+      { x: r.x + r.w + W / 2 - 6, y: bottom }, { x: r.x - W / 2 + 6, y: bottom },
+      { x: r.x + r.w / 2, y: under }, { x: r.x + W / 2, y: under }, { x: r.x + r.w - W / 2, y: under },
+    ];
+    return spots.find(free) || { x: r.x + r.w - W / 2 - 4, y: bottom - 2 };
   }
   function sitOnDock() {
     const d = dockSpot();
