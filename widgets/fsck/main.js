@@ -244,8 +244,10 @@ export function mount(ctx) {
     return t.kind in PRIORITY;
   }
   let preferId = null;
+  // Tickets nobody answered about in this session (WS-14): asked again by the next session, not every round.
+  const skipped = new Set(), counted = new Set();
   function pickTicket() {
-    const list = T.list().filter(handles);
+    const list = T.list().filter((t) => handles(t) && !skipped.has(t.id));
     const pref = list.find((t) => t.id === preferId);
     preferId = null;
     if (pref) return pref;
@@ -255,6 +257,7 @@ export function mount(ctx) {
   async function startSession(reason) {
     if (sessionOn || stopped || !alive || carried) return;
     sessionOn = true;
+    skipped.clear();
     let fixedAny = false;
     try {
       if (!awake) await boot();
@@ -394,7 +397,7 @@ export function mount(ctx) {
   async function doctor(t) {
     const target = ctx.desktop.widgets().find((w) => w.id === t.target);
     if (!T.claim(t.id)) return false;
-    stats.errors++;
+    if (!counted.has(t.id)) { counted.add(t.id); stats.errors++; }   // one crash counts once, however often fsck asks
     const r = target?.rect || { x: t.x - 40, y: t.y, w: 80 };
     await go(r.x + r.w - 30, r.y, 'back');
     setState('D', 'amber');
@@ -407,6 +410,16 @@ export function mount(ctx) {
       T.progress(t.id, 1);
       say(line('restarted'), { force: true });
       return finishFix('error', target.widget);
+    }
+    if (choice === 'timeout') {
+      // Nobody answered: that's not a decision. The ticket stays open (the claim lapses), so the next run asks
+      // again while it lives; nothing is logged as declined (WS-14).
+      skipped.add(t.id);
+      say(line('noAnswer'), { force: true });
+      logLine(`error ${t.label}: no answer, left open`);
+      setLook({ face: 'idle' });
+      await wait(1500);
+      return false;
     }
     T.resolve(t.id, { exit: 1 });
     stats.lastExit = 1;

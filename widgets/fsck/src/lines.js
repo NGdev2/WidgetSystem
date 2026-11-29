@@ -17,6 +17,7 @@ export const LINES = {
   orphan: ['Orphan found: {label}. Moving to lost+found.', 'Relinking {label} to lost+found.'],
   error: ['{label}', 'A widget crashed. I have a wrench and opinions.'],
   declined: ['Restart declined. Logged.', 'Fine. It stays broken. Logged.'],
+  noAnswer: ['No answer. Leaving it for now; I\'ll ask again next run.', 'Nobody home. Ticket stays open.'],
   restarted: ['Restarted. EXIT 0.', 'Back up. Nobody saw anything.'],
   cpuHot: ['Load average {load}. Who forked?', 'CPU at {cpu}%. Fanning the hot one.'],
   heat: ['{temp}°C. I\'m sweating, and I don\'t even have pores.'],
