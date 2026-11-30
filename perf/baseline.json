@@ -1,0 +1,224 @@
+{
+ "schema": 1,
+ "created": "2026-11-26T00:22:29",
+ "machine": {
+  "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+  "ncpu": 20,
+  "mem_mb": {
+   "MemTotal": 15610,
+   "MemAvailable": 1871,
+   "SwapFree": 0
+  },
+  "kernel": "7.0.0-43-generic",
+  "session": "wayland",
+  "loadavg": [
+   "3.92",
+   "2.48",
+   "1.95"
+  ]
+ },
+ "commits": {
+  "WidgetSystem": "1d12783"
+ },
+ "scenarios": {
+  "empty": {
+   "description": "Host only: no widgets (the launcher button). Also the A/B null test: every delta should be ~0.",
+   "runs": [
+    "2026-11-25-1d12783-empty-p5-2.json",
+    "2026-11-25-1d12783-empty-p5.json",
+    "2026-11-26-1d12783-empty-p5.json"
+   ],
+   "commits": {
+    "WidgetSystem": "1d12783"
+   },
+   "busy_desktop": [
+    true,
+    false,
+    true
+   ],
+   "metrics": {
+    "web_cpu": {
+     "mean": 0.355,
+     "runs": [
+      0.388,
+      0.332,
+      0.344
+     ],
+     "sd": 0.029
+    },
+    "host_py_cpu": {
+     "mean": 0.462,
+     "runs": [
+      0.565,
+      0.399,
+      0.421
+     ],
+     "sd": 0.09
+    },
+    "inst_cpu": {
+     "mean": 0.82,
+     "runs": [
+      0.964,
+      0.731,
+      0.765
+     ],
+     "sd": 0.126
+    },
+    "web_cpu_delta": {
+     "mean": -0.007,
+     "runs": [
+      0.011,
+      -0.044,
+      0.011
+     ],
+     "sd": 0.032
+    },
+    "inst_cpu_delta": {
+     "mean": 0.033,
+     "runs": [
+      0.155,
+      -0.055,
+      0.0
+     ],
+     "sd": 0.109
+    },
+    "xwayland_delta": {
+     "mean": 1.214,
+     "runs": [
+      0.778,
+      0.485,
+      2.38
+     ],
+     "sd": 1.02
+    },
+    "gnome_shell_delta": {
+     "mean": 0.645,
+     "runs": [
+      0.892,
+      1.173,
+      -0.131
+     ],
+     "sd": 0.686
+    },
+    "compositor_delta": {
+     "mean": 1.859,
+     "runs": [
+      1.67,
+      1.658,
+      2.249
+     ],
+     "sd": 0.338
+    },
+    "compositor_delta_ci": {
+     "mean": 5.387,
+     "runs": [
+      7.319,
+      3.821,
+      5.022
+     ],
+     "sd": 1.777
+    },
+    "intel_busy_delta": {
+     "mean": 0.187,
+     "runs": [
+      0.332,
+      0.132,
+      0.096
+     ],
+     "sd": 0.127
+    },
+    "intel_busy_delta_ci": {
+     "mean": 6.223,
+     "runs": [
+      8.021,
+      4.926,
+      5.722
+     ],
+     "sd": 1.607
+    },
+    "nv_util_delta": {
+     "mean": 0.579,
+     "runs": [
+      0.628,
+      0.909,
+      0.201
+     ],
+     "sd": 0.357
+    },
+    "nv_power_delta": {
+     "mean": 0.011,
+     "runs": [
+      -0.0,
+      0.053,
+      -0.02
+     ],
+     "sd": 0.038
+    },
+    "frames_per_s": {
+     "mean": 0.0,
+     "runs": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "sd": 0.0
+    },
+    "host_paints_per_s": {
+     "mean": 0.088,
+     "runs": [
+      0.177,
+      0.0
+     ],
+     "sd": 0.125
+    },
+    "callbacks_per_s": {
+     "mean": 0.0,
+     "runs": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "sd": 0.0
+    },
+    "mutations_per_s": {
+     "mean": 0.0,
+     "runs": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "sd": 0.0
+    },
+    "paints_per_s": {
+     "mean": 0.0,
+     "runs": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "sd": 0.0
+    },
+    "paint_mpx_per_s": {
+     "mean": 0.0,
+     "runs": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "sd": 0.0
+    },
+    "background_cores": {
+     "mean": 1.305,
+     "runs": [
+      1.305,
+      1.067,
+      1.543
+     ],
+     "sd": 0.238
+    }
+   }
+  }
+ },
+ "partial": true,
+ "note": "Partial: only the empty host (3 runs, 18x5 s, commit 1d12783 + perf hook). The full set (perf_run.py run all --repeat 2) was not run yet; see docs/PERFORMANCE.md, 'Status and next steps'."
+}

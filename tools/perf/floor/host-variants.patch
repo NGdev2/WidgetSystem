@@ -1,0 +1,67 @@
+diff --git a/widgetsystem/host_gtk.py b/widgetsystem/host_gtk.py
+index f6c6e78..204f4ff 100644
+--- a/widgetsystem/host_gtk.py
++++ b/widgetsystem/host_gtk.py
+@@ -52,7 +52,9 @@ class GtkHost:
+         settings = WebKit2.Settings()
+         settings.set_enable_developer_extras(True)
+         settings.set_enable_write_console_messages_to_stdout(app.debug)
+-        settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
++        # PERF EXPERIMENT (worktree only): WS_PERF_ACCEL=never|ondemand
++        _pol = {"never": WebKit2.HardwareAccelerationPolicy.NEVER, "ondemand": WebKit2.HardwareAccelerationPolicy.ON_DEMAND}
++        settings.set_hardware_acceleration_policy(_pol.get(os.environ.get("WS_PERF_ACCEL", ""), WebKit2.HardwareAccelerationPolicy.ALWAYS))
+         self.view = WebKit2.WebView.new_with_settings(settings)
+         self.view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
+         self.view.connect("context-menu", lambda *_: True)  # the shell draws its own menus
+@@ -64,6 +66,12 @@ class GtkHost:
+         self.win.connect("destroy", lambda *_: Gtk.main_quit())
+         self.win.connect("realize", lambda *_: self._apply_region([], False))
+ 
++        # Opt-in for tools/perf: count the window's paints (frames handed to the X server) into a file.
++        # Off unless WIDGETSYSTEM_PERF_FRAMES names that file: then nothing is connected.
++        if os.environ.get("WIDGETSYSTEM_PERF_FRAMES"):
++            self._perf_paints = 0
++            self.view.connect("draw", self._perf_count)
++            GLib.timeout_add(250, self._perf_dump, os.environ["WIDGETSYSTEM_PERF_FRAMES"])
+         self.view.load_uri(f"http://127.0.0.1:{app.port}/?token={app.token}&host=gtk")
+         self.win.show_all()
+         self._apply_region([], False)
+@@ -77,6 +85,10 @@ class GtkHost:
+         self.geom = {"origin": {"x": wa.x, "y": wa.y}, "size": {"w": wa.width, "h": wa.height},
+                      "monitor": {"x": geo.x, "y": geo.y, "w": geo.width, "h": geo.height},
+                      "scale": mon.get_scale_factor()}
++        if os.environ.get("WS_PERF_WINDOW"):   # PERF EXPERIMENT (worktree only): WxH
++            w, h = (int(v) for v in os.environ["WS_PERF_WINDOW"].split("x"))
++            self.geom["size"] = {"w": w, "h": h}
++            wa.width, wa.height = w, h
+         self.win.move(wa.x, wa.y)
+         self.win.set_size_request(wa.width, wa.height)
+         self.win.resize(wa.width, wa.height)
+@@ -93,7 +105,7 @@ class GtkHost:
+         _, x, y = gw.get_origin()            # root coordinates (ev.x/ev.y are relative to the WM frame)
+         geo = self.geom["monitor"]
+         w, h = geo["x"] + geo["w"] - x, geo["y"] + geo["h"] - y
+-        if w > 200 and h > 200 and (ev.width, ev.height) != (w, h):
++        if w > 200 and h > 200 and (ev.width, ev.height) != (w, h) and not os.environ.get("WS_PERF_WINDOW"):
+             self.win.set_size_request(w, h)
+             self.win.resize(w, h)
+         if (x, y, ev.width, ev.height) != (self.geom["origin"]["x"], self.geom["origin"]["y"], self.geom["size"]["w"], self.geom["size"]["h"]):
+@@ -105,6 +117,17 @@ class GtkHost:
+     def info(self):
+         return {"kind": "gtk-x11", **self.geom}
+ 
++    def _perf_count(self, *_):
++        self._perf_paints += 1
++        return False
++
++    def _perf_dump(self, path):
++        tmp = path + ".tmp"
++        with open(tmp, "w") as f:
++            f.write(f'{{"draw": {self._perf_paints}}}')
++        os.replace(tmp, path)
++        return True
++
+     def _on_crash(self, view, reason):
+         self.app.log(f"[host] web process terminated ({reason}), reloading")
+         GLib.timeout_add(1000, lambda: (view.reload(), False)[1])
+

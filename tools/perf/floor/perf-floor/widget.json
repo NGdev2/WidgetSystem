@@ -1,0 +1,18 @@
+{
+  "id": "perf-floor",
+  "name": "Perf floor probe",
+  "version": "1.0.0",
+  "description": "Test widget for tools/perf floor experiments: changes a known area at a known rate. Not for normal use.",
+  "icon": "⏱",
+  "size": { "w": 120, "h": 40, "resizable": false },
+  "frame": { "look": "clear", "border": false, "shadow": false, "padding": 0, "controls": false },
+  "expandable": false,
+  "multiInstance": true,
+  "settings": [
+    { "key": "mode", "type": "select", "label": "Mode", "options": ["static", "box", "canvas", "fullcanvas", "fullcanvas-dirty", "move", "raf-empty"], "default": "static" },
+    { "key": "size", "type": "number", "label": "Element size (px)", "default": 20 },
+    { "key": "fps", "type": "number", "label": "Changes per second", "default": 10 },
+    { "key": "x", "type": "number", "label": "x", "default": 900 },
+    { "key": "y", "type": "number", "label": "y", "default": 500 }
+  ]
+}

@@ -40,6 +40,8 @@ const uid = (w) => `${w}-${Math.random().toString(36).slice(2, 7)}`;
 
 if (HOST === 'browser') document.body.classList.add('ws-browser');
 window.__wsState = S; // read-only introspection for `widgetctl eval` tests
+// Opt-in performance counters for tools/perf (shell URL with ?perf). Off: perf is null and costs nothing.
+const perf = new URLSearchParams(location.search).has('perf') ? (await import('./lib/perf.js')).createPerf() : null;
 
 // ---------------------------------------------------------------- storage
 const stores = new Map(); // scope -> {data, timer}
@@ -274,6 +276,7 @@ class Instance {
     this.root.className = 'ws-root';
     this.root.dataset.theme = S.themePack.id;
     this.shadow.append(this.root);
+    perf?.observe(this.shadow, this.id);
     this.disposers = [];
     this.listeners = new Map();
     this.menuItems = [];
@@ -595,6 +598,7 @@ function makeCtx(inst) {
       root.dataset.theme = S.themePack.id;
       root.style.cssText = 'position:absolute;inset:0;pointer-events:none';
       sh.append(...styleLinks(m), root);
+      perf?.observe(sh, inst.id);
       (layer === 'front' ? overlayFront : overlayLayer).append(host);
       inst.overlayHosts[layer] = { host, root };
     }
@@ -680,13 +684,15 @@ function makeCtx(inst) {
       /** Consume these keys (e.g. ['Escape']) while your widget has focus: the host won't act on them. */
       capture(list) { for (const k of list) inst.captured.add(k); return () => { for (const k of list) inst.captured.delete(k); }; },
     },
-    every: (ms, fn) => { const t = setInterval(fn, ms); return track(() => clearInterval(t)); },
+    every: (ms, fn) => { const t = setInterval(perf ? perf.wrap(inst.id, 'every', fn) : fn, ms); return track(() => clearInterval(t)); },
     after: (ms, fn) => {
-      const t = setTimeout(() => { untrack(cancel); fn(); }, ms);
+      const f = perf ? perf.wrap(inst.id, 'after', fn) : fn;
+      const t = setTimeout(() => { untrack(cancel); f(); }, ms);
       const cancel = track(() => clearTimeout(t));
       return cancel;
     },
     raf(fn, { fps = 60 } = {}) {
+      if (perf) fn = perf.wrap(inst.id, 'raf', fn);
       return track(animLoop(fn, fps, (e) => reportError(inst, e), inst));
     },
     get theme() { return { ...S.theme }; },

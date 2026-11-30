@@ -73,6 +73,12 @@ class GtkHost:
         self.win.connect("destroy", lambda *_: Gtk.main_quit())
         self.win.connect("realize", lambda *_: self._apply_region([], False))
 
+        # Opt-in for tools/perf: count the window's paints (frames handed to the X server) into a file.
+        # Off unless WIDGETSYSTEM_PERF_FRAMES names that file: then nothing is connected.
+        if os.environ.get("WIDGETSYSTEM_PERF_FRAMES"):
+            self._perf_paints = 0
+            self.view.connect("draw", self._perf_count)
+            GLib.timeout_add(250, self._perf_dump, os.environ["WIDGETSYSTEM_PERF_FRAMES"])
         self.view.load_uri(f"http://127.0.0.1:{app.port}/?token={app.token}&host=gtk")
         self.win.show_all()
         self._apply_region([], False)
@@ -113,6 +119,17 @@ class GtkHost:
 
     def info(self):
         return {"kind": "gtk-x11", **self.geom}
+
+    def _perf_count(self, *_):
+        self._perf_paints += 1
+        return False
+
+    def _perf_dump(self, path):
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(f'{{"draw": {self._perf_paints}}}')
+        os.replace(tmp, path)
+        return True
 
     def _on_crash(self, view, reason):
         self.app.log(f"[host] web process terminated ({reason}), reloading")
