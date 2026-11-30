@@ -16,9 +16,9 @@
   position: absolute; inset: 0; border-radius: 50% 50% 44% 44% / 60% 60% 40% 40%;
   background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.75), transparent 38%), var(--c);
   box-shadow: inset -5px -7px 0 rgba(0,0,0,.12), 0 4px 10px rgba(0,0,0,.25);
-  transform-origin: 50% 100%; transition: transform .12s;
+  transform-origin: 50% 100%;   /* the squash is instant (one paint in, one out), not a transition */
 }
-.eye { position: absolute; top: 40%; width: 7px; height: 9px; border-radius: 50%; background: #1b1d24; transition: height .08s, top .08s; }
+.eye { position: absolute; top: 40%; width: 7px; height: 9px; border-radius: 50%; background: #1b1d24; }   /* blink is instant: two paints, no transition frames */
 .eye.l { left: 34%; } .eye.r { right: 34%; }
 .eye::after { content: ""; position: absolute; left: 1px; top: 1px; width: 3px; height: 3px; border-radius: 50%; background: #fff; }
 .pet.blink .eye, .pet.sleep .eye { height: 2px; top: 46%; }
@@ -26,10 +26,13 @@
 .cheek.l { left: 18%; } .cheek.r { right: 18%; }
 .mouth { position: absolute; left: 50%; top: 58%; width: 8px; height: 4px; margin-left: -4px; border: 2px solid #1b1d24; border-top: 0; border-radius: 0 0 8px 8px; }
 .pet.sad .mouth { border-top: 2px solid #1b1d24; border-bottom: 0; border-radius: 8px 8px 0 0; top: 62%; }
-.shadow { position: absolute; left: 10%; right: 10%; bottom: -4px; height: 6px; border-radius: 50%; background: rgba(0,0,0,.22); filter: blur(2px); }
-.zzz { position: absolute; right: -10px; top: -14px; font: 600 13px var(--ws-font); color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.5); display: none; animation: z 2s steps(4) infinite; }  /* stepped: 2 repaints/s instead of 60 */
+/* soft edge from a gradient, not filter: blur() (a filter on a moving element is re-rendered every frame) */
+.shadow { position: absolute; left: 6%; right: 6%; bottom: -5px; height: 8px; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.24), rgba(0,0,0,.12) 60%, transparent); }
+/* The "z" is stepped by main.js (data-z, every 2 s), not a CSS animation: each step is a full-layer paint. */
+.zzz { position: absolute; right: -10px; top: -14px; font: 600 13px var(--ws-font); color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.5); display: none; opacity: .35; transform: translate(0,4px); }
+.zzz[data-z="1"] { opacity: 1; transform: translate(4px,-3px); }
+.zzz[data-z="2"] { opacity: .5; transform: translate(8px,-10px); }
 .pet.sleep .zzz { display: block; }
-@keyframes z { 0% { opacity: .2; transform: translate(0,4px); } 50% { opacity: 1; transform: translate(4px,-3px); } 100% { opacity: .2; transform: translate(8px,-10px); } }
 
 /* neon skin (Night Cron): dark glass body with a glowing outline; only static box-shadows */
 .pet[data-skin="neon"] .body {
@@ -39,4 +42,4 @@
 .pet[data-skin="neon"] .eye { background: var(--c); box-shadow: 0 0 6px var(--c); }
 .pet[data-skin="neon"] .eye::after { display: none; }
 .pet[data-skin="neon"] .mouth { border-color: var(--c); }
-.pet[data-skin="neon"] .shadow { background: var(--c); opacity: .35; height: 2px; filter: none; bottom: -2px; }
+.pet[data-skin="neon"] .shadow { background: var(--c); opacity: .35; height: 2px; bottom: -2px; }

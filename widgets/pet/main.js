@@ -30,13 +30,15 @@ export function mount(ctx) {
       .map(([k, i]) => `<div class="stat" data-k="${k}"><span>${i}</span><div class="ws-seg">${'<i></i>'.repeat(10)}</div></div>`).join('')}
     <div class="btns"><button class="ws-btn" data-a="feed" title="Feed">🍎</button><button class="ws-btn" data-a="play" title="Play">🎾</button><button class="ws-btn" data-a="call" title="Call home">🏠</button></div>
   </div>`;
+  // Runs every 5 s: write only what changed (any DOM write repaints the whole layer).
+  const setText = (sel, t) => { const n = ctx.root.querySelector(sel); if (n.textContent !== t) n.textContent = t; };
   const renderNest = () => {
-    ctx.root.querySelector('.name').textContent = ctx.settings.name;
+    setText('.name', ctx.settings.name);
     for (const k of ['food', 'fun', 'energy']) {
       const n = Math.round(st[k] / 10), level = st[k] < 25 ? 'hot' : st[k] < 45 ? 'warn' : 'on';
-      ctx.root.querySelectorAll(`[data-k=${k}] .ws-seg i`).forEach((seg, i) => { seg.className = i < n ? level : ''; });
+      ctx.root.querySelectorAll(`[data-k=${k}] .ws-seg i`).forEach((seg, i) => { const c = i < n ? level : ''; if (seg.className !== c) seg.className = c; });
     }
-    ctx.root.querySelector('.mood').textContent = pet.sleeping ? 'sleeping 💤' : mood() > 60 ? 'happy' : mood() > 30 ? 'okay' : 'needs you';
+    setText('.mood', pet.sleeping ? 'sleeping 💤' : mood() > 60 ? 'happy' : mood() > 30 ? 'okay' : 'needs you');
   };
   const mood = () => (st.food + st.fun + st.energy) / 3;
 
@@ -124,7 +126,7 @@ export function mount(ctx) {
     if (pet.sleeping) return;
     const r = Math.random();
     const speed = ctx.settings.speed;
-    pet.next = (4 + Math.random() * 9) / speed; // calm: mostly resting, short trips
+    pet.next = (10 + Math.random() * 14) / speed; // calm: mostly resting, short trips (each trip costs paints, WS-19)
     const surf = surfaceOf(pet.y);
     if (r < 0.35 && platforms.length) {
       // jump to another widget (or the floor)
@@ -133,19 +135,19 @@ export function mount(ctx) {
       if (p && Math.abs(p.x + p.w / 2 - pet.x) < 900) return jumpTo(p.x + 20 + Math.random() * (p.w - 40), p.y);
     }
     if (r < 0.8) {
-      const lo = Math.max(surf ? surf.x + 14 : 30, pet.x - 260);
-      const hi = Math.min(surf ? surf.x + surf.w - 14 : ctx.desktop.size().w - 30, pet.x + 260);
+      const lo = Math.max(surf ? surf.x + 14 : 30, pet.x - 120);   // short walks: every waddle step is a paint
+      const hi = Math.min(surf ? surf.x + surf.w - 14 : ctx.desktop.size().w - 30, pet.x + 120);
       pet.target = lo + Math.random() * Math.max(0, hi - lo);
     } else if (r < 0.9 && ctx.settings.talk) {
       ctx.say(st.food < 30 ? 'I\'m hungry…' : st.fun < 30 ? 'play with me?' : PHRASES[(Math.random() * PHRASES.length) | 0], { anchor: el });
     }
   }
 
-  let lastTf = '', stopLoop = null;
+  let lastTf = '', stopLoop = null, sinceDraw = 0, waddle = 0;
   const settled = () => pet.ground && pet.target == null && !pet.dragged;
   // Even an empty animation loop costs CPU, so it only runs while Mochi is moving.
   function wakeLoop() {
-    if (!stopLoop) stopLoop = ctx.raf(step, { fps: 40 });
+    if (!stopLoop) stopLoop = ctx.raf(step, { fps: 30 });
   }
   function step(dt) {
     if (!pet.dragged) {
@@ -182,20 +184,30 @@ export function mount(ctx) {
       const W = ctx.desktop.size().w;
       if (pet.x < 20 || pet.x > W - 20) { pet.x = Math.max(20, Math.min(W - 20, pet.x)); pet.vx *= -0.5; pet.target = null; }
     }
+    // Every visible change costs one paint of the whole layer (~0.9 % of a core each, WS-23), so draw as few
+    // frames as look right: a stepped waddle at 8 fps while walking, 30 fps in the air or while carried, and
+    // the final pose when Mochi stops. Nothing while standing still.
     const walking = pet.ground && pet.target != null;
-    const bob = walking ? Math.abs(Math.sin(performance.now() / 110)) * -4 : 0;
-    // Only touch the DOM when something moved: any change repaints the whole layer.
+    sinceDraw += dt;
+    const due = !walking || sinceDraw >= 1 / 8 || settled();
+    if (!due) return;
+    if (walking) waddle++; else waddle = 0;
+    const bob = waddle % 2 ? -3 : 0;
     const tf = `translate(${pet.x.toFixed(1)}px, ${(pet.y + bob).toFixed(1)}px) scaleX(${pet.dir})`;
-    if (tf !== lastTf) { el.style.transform = tf; lastTf = tf; }
+    if (tf !== lastTf) { el.style.transform = tf; lastTf = tf; sinceDraw = 0; }
     if (settled()) { stopLoop?.(); stopLoop = null; }
   }
   wakeLoop();
   // Decisions and blinking run on a cheap timer while the loop is asleep.
   let blinkT = 3;
+  const zzz = el.querySelector('.zzz');
   ctx.every(250, () => {
     if (!settled()) return;
-    if ((pet.next -= 0.25) <= 0) { decide(); wakeLoop(); }
-    if ((blinkT -= 0.25) < 0 && !pet.sleeping) { el.classList.add('blink'); ctx.after(130, () => el.classList.remove('blink')); blinkT = 2 + Math.random() * 4; }
+    // Asleep: no decisions (decide() returns at once, so this used to restart the loop on every tick, WS-19), and
+    // the "z" just hangs there (no steps: a sleeping Mochi paints nothing).
+    if (pet.sleeping) { if (zzz.dataset.z !== '1') zzz.dataset.z = '1'; }
+    else if ((pet.next -= 0.25) <= 0) { decide(); wakeLoop(); }
+    if ((blinkT -= 0.25) < 0 && !pet.sleeping) { el.classList.add('blink'); ctx.after(130, () => el.classList.remove('blink')); blinkT = 12 + Math.random() * 12; }   // a blink is 2 full-layer paints: about every 18 s (WS-19)
     if (groundY() !== pet.y) wakeLoop();             // a platform moved or vanished
   });
 
@@ -295,15 +307,17 @@ export function mount(ctx) {
     }
   });
 
-  // ---------- life tick
+  // ---------- life tick (stats are saved once a minute; load-time decay covers the rest)
+  let lifeTicks = 0;
   ctx.every(5000, () => {
     decay(5);
+    st.t = now();          // in memory (a remount decays from here); written to disk with the next save
     const h = new Date().getHours();
     const sleepy = st.energy < 15 || ((h >= 23 || h < 7) && Math.random() < 0.1);
     if (sleepy && !pet.sleeping && pet.ground) { pet.sleeping = true; pet.target = null; el.classList.add('sleep'); }
     if (pet.sleeping && st.energy > 95) wake();
     el.classList.toggle('sad', mood() < 30);
-    save();
+    if (lifeTicks++ % 12 === 0) save();   // first tick, then once a minute
     renderNest();
   });
   renderNest();

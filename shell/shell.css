@@ -244,7 +244,7 @@ body.ws-edit .ws-resize { opacity: 1; z-index: 6; }
   position: absolute; max-width: 240px; padding: 8px 12px; border-radius: 14px; font-size: 13px; line-height: 1.35;
   background: var(--ws-panel); color: var(--ws-fg); box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
   backdrop-filter: blur(16px); transform: translate(-50%, -100%); transform-origin: 50% 100%;
-  animation: ws-bubble-in .25s cubic-bezier(.2, 1.4, .4, 1); transition: opacity .25s; pointer-events: none;
+  animation: ws-bubble-in .2s steps(2); transition: opacity .2s steps(1); pointer-events: none;   /* stepped: every frame is a full-layer paint */
 }
 .ws-bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 12px; height: 12px; margin-left: -6px; background: inherit; transform: rotate(45deg); border-radius: 0 0 3px 0; }
 .ws-bubble.out { opacity: 0; }

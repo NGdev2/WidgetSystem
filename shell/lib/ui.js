@@ -3,6 +3,9 @@ const layer = () => document.getElementById('ws-ui');
 let modal = null; // the open menu/panel/dialog (only one at a time)
 
 export const isModalOpen = () => !!modal;
+// The runtime recomputes the click-through input region whenever a modal opens or closes.
+let modalChanged = () => {};
+export const onModalChange = (fn) => { modalChanged = fn; };
 
 export function closeModal() {
   if (!modal) return;
@@ -10,6 +13,7 @@ export function closeModal() {
   modal = null;
   m.el.remove();
   m.onClose?.();
+  modalChanged();
 }
 
 function h(tag, props = {}, ...children) {
@@ -36,6 +40,7 @@ function openModal(el, { onClose, catcher = true } = {}) {
   }
   layer().append(wrap);
   modal = { el: wrap, onClose };
+  modalChanged();
   return el;
 }
 export { openModal }; // used by lib/navigator.js

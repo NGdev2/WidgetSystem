@@ -1054,6 +1054,7 @@ function defaultLayout() {
 // ---------------------------------------------------------------- input region (click-through)
 let regionTimer = 0, lastRegion = '';
 function scheduleRegion() { clearTimeout(regionTimer); regionTimer = setTimeout(updateRegion, 16); }
+const snappedRows = new WeakMap();   // interactive overlay -> its last [top, bottom] grid rows (updateRegion)
 function updateRegion() {
   if (HOST === 'browser') return;
   const anyExpanded = [...S.instances.values()].some((i) => i.cfg.expanded);
@@ -1062,10 +1063,31 @@ function updateRegion() {
   else {
     const rects = [];
     const add = (r, pad = 0) => { if (r.width && r.height) rects.push([r.left - pad, r.top - pad, r.width + 2 * pad, r.height + 2 * pad].map(Math.round)); };
+    // Interactive overlays move (creatures): pad them and snap outward to a grid, so the region only
+    // changes when one crosses a cell, not on every frame it moves (WS-19). 16 px + a 5 px pad keeps the
+    // click-blocking band around a creature at 5–20 px (32 px blocked up to ~42 px of desktop, WS-28).
+    const G = 16;
+    const addSnapped = (el, pad) => {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const x = Math.floor((r.left - pad) / G) * G, x1 = Math.ceil((r.right + pad) / G) * G;
+      let y = Math.floor((r.top - pad) / G) * G, y1 = Math.ceil((r.bottom + pad) / G) * G;
+      // Rows keep a little slack: a creature bobbing in place (Mochi's 3 px waddle) used to flip the rows on every
+      // step where its padded edge sat next to a grid line, ~8 region updates/s. The previous rows stay while the
+      // element is still inside them with at least 1 px of its pad, the rows are at most one step from the fresh
+      // ones, and the band they leave is at most pad + G + 3 px (the bob), so a creature that moved down or an
+      // overlay that shrank doesn't keep a tall region (WS-28).
+      const prev = snappedRows.get(el), slack = pad - 1, cap = pad + G + 3;
+      if (prev && r.top - pad + slack >= prev[0] && r.bottom + pad - slack <= prev[1]
+        && Math.abs(y - prev[0]) <= G && Math.abs(y1 - prev[1]) <= G
+        && r.top - prev[0] <= cap && prev[1] - r.bottom <= cap) [y, y1] = prev;
+      snappedRows.set(el, [y, y1]);
+      rects.push([x, y, x1 - x, y1 - y]);
+    };
     if (!S.hidden) {
       for (const i of S.instances.values()) {
         add(i.el.getBoundingClientRect(), 6);
-        for (const el of i.interactive) if (el.isConnected) add(el.getBoundingClientRect(), 10);
+        for (const el of i.interactive) if (el.isConnected) addSnapped(el, 5);
       }
     }
     for (const el of document.getElementById('ws-ui').children) add(el.getBoundingClientRect());
@@ -1077,7 +1099,13 @@ function updateRegion() {
     call('host.inputRegion', payload).catch(() => {});
   }
 }
-setInterval(updateRegion, 120); // keeps up with moving interactive overlays (creatures)
+ui.onModalChange(scheduleRegion);
+// Keeps up with moving interactive overlays (creatures). Without any, a once-a-second check is a safety net.
+let regionTicks = 0;
+setInterval(() => {
+  if (HOST === 'browser') return;
+  if (++regionTicks % 8 === 0 || (!S.hidden && [...S.instances.values()].some((i) => i.interactive.size))) updateRegion();
+}, 120);
 
 // ---------------------------------------------------------------- errors
 function reportError(inst, e) {
