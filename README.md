@@ -110,3 +110,8 @@ would be a new host window that loads the same page.
 
 Not affiliated with CD PROJEKT RED. The Night Cron theme is inspired by the look of Cyberpunk-style
 UIs. Its fonts are Rajdhani and Share Tech Mono (SIL OFL).
+
+## License
+
+MIT, see [LICENSE](LICENSE). The fonts in `themes/night-cron/fonts/` (Rajdhani, Share Tech Mono) are under the
+SIL Open Font License; their licence texts are next to them.
