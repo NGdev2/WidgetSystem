@@ -7,6 +7,10 @@ import ctypes
 import os
 
 WAYLAND_SESSION = bool(os.environ.get("WAYLAND_DISPLAY")) or os.environ.get("XDG_SESSION_TYPE") == "wayland"
+# Opt-in for tools/promo: WIDGETSYSTEM_STUDIO="WxH" makes the layer an opaque, always-on-top WxH window centred
+# on the monitor, with WIDGETSYSTEM_STUDIO_BACKDROP (a PNG) painted behind the widgets, so a recording of that
+# area shows nothing of the real desktop. It takes no real pointer input and doesn't track the pointer. Off unless set.
+STUDIO = os.environ.get("WIDGETSYSTEM_STUDIO")
 # On Wayland sessions (e.g. GNOME Wayland) run through XWayland: Wayland ignores keep-below,
 # skip-taskbar and window positioning, which is exactly what a desktop layer needs.
 os.environ.setdefault("GDK_BACKEND", "x11")
@@ -28,12 +32,19 @@ class GtkHost:
         self._region_key = None
         self._back_timer = 0
         self._xlib = None           # (libX11, Display*) for focus without raising (Wayland), False if unavailable
+        self.studio = None
         self.win = Gtk.Window(title="WidgetSystem")
         self.win.set_wmclass("widgetsystem", "WidgetSystem")
         self.win.set_decorated(False)
         self.win.set_skip_taskbar_hint(True)
         self.win.set_skip_pager_hint(True)
-        if WAYLAND_SESSION:
+        if STUDIO:
+            w, h = (int(v) for v in STUDIO.lower().split("x"))
+            back = os.environ.get("WIDGETSYSTEM_STUDIO_BACKDROP")
+            self.studio = (w, h, cairo.ImageSurface.create_from_png(back) if back else None)
+            self.win.set_keep_above(True)
+            self.win.connect("draw", self._studio_draw)
+        elif WAYLAND_SESSION:
             self.win.connect("map-event", lambda *_: self._send_to_back_soon(300))
         else:
             self.win.set_keep_below(True)
@@ -86,6 +97,16 @@ class GtkHost:
     def _place(self, notify=False):
         display = Gdk.Display.get_default()
         mon = display.get_primary_monitor() or display.get_monitor(0)
+        if self.studio:
+            geo = mon.get_geometry()
+            w, h = self.studio[:2]
+            self._studio_geom(geo.x + (geo.width - w) // 2, geo.y + (geo.height - h) // 2, mon.get_scale_factor())
+            self.win.move(*self.geom["origin"].values())
+            self.win.set_size_request(w, h)
+            self.win.resize(w, h)
+            if notify:
+                self.app.bus.emit("host", self.info())
+            return
         # Use the work area (not the full monitor): an undecorated screen-sized window
         # would be treated as fullscreen by Mutter and jump above everything.
         wa, geo = mon.get_workarea(), mon.get_geometry()
@@ -106,6 +127,11 @@ class GtkHost:
         if gw is None:
             return False
         _, x, y = gw.get_origin()            # root coordinates (ev.x/ev.y are relative to the WM frame)
+        if self.studio:
+            if (x, y) != tuple(self.geom["origin"].values()):
+                self._studio_geom(x, y, self.geom["scale"])
+                GLib.idle_add(lambda: self.app.bus.emit("host", self.info()) and False)
+            return False
         geo = self.geom["monitor"]
         w, h = geo["x"] + geo["w"] - x, geo["y"] + geo["h"] - y
         if w > 200 and h > 200 and (ev.width, ev.height) != (w, h):
@@ -119,6 +145,23 @@ class GtkHost:
 
     def info(self):
         return {"kind": "gtk-x11", **self.geom}
+
+    # studio mode (tools/promo): the window is the whole "monitor"
+    def _studio_geom(self, x, y, scale):
+        w, h = self.studio[:2]
+        self.geom = {"origin": {"x": x, "y": y}, "size": {"w": w, "h": h},
+                     "monitor": {"x": x, "y": y, "w": w, "h": h}, "scale": scale}
+
+    def _studio_draw(self, win, cr):
+        back = self.studio[2]
+        if back:
+            cr.scale(win.get_allocated_width() / back.get_width(), win.get_allocated_height() / back.get_height())
+            cr.set_source_surface(back, 0, 0)
+        else:
+            cr.set_source_rgb(0.05, 0.02, 0.04)
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.paint()
+        return False
 
     def _perf_count(self, *_):
         self._perf_paints += 1
@@ -147,6 +190,8 @@ class GtkHost:
         GLib.idle_add(self._set_pointer_tracking, on)
 
     def _set_pointer_tracking(self, on):
+        if self.studio:
+            return False
         if on and not getattr(self, "_ptr_timer", None):
             self._ptr_last = None
             self._ptr_timer = GLib.timeout_add(33, self._poll_pointer)
@@ -168,7 +213,7 @@ class GtkHost:
     def _on_press(self, _view, event):
         if not self.win.is_active():
             self._take_focus(event.time)    # keyboard focus for typing and Esc
-        if WAYLAND_SESSION:
+        if WAYLAND_SESSION and not self.studio:
             # GNOME raises a window that is clicked for real: go back under the apps right away, in this same
             # main-loop turn, instead of 150 ms later (WS-10). Lowering keeps the keyboard focus.
             self._send_to_back()
@@ -201,7 +246,7 @@ class GtkHost:
         def do():
             self._take_focus(Gdk.CURRENT_TIME)
             self.view.grab_focus()
-            if WAYLAND_SESSION:
+            if WAYLAND_SESSION and not self.studio:
                 self._send_to_back()
             return False
         GLib.idle_add(do)
@@ -280,6 +325,8 @@ class GtkHost:
         GLib.idle_add(Gtk.main_quit)
 
     def _apply_region(self, rects, full):
+        if self.studio:              # a recording is driven by script: real clicks go to the windows below
+            rects, full = [], False
         key = ("full",) if full else tuple(tuple(int(v) for v in r) for r in rects)
         if key == self._region_key or not self.win.get_realized():
             return False
