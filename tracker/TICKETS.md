@@ -3588,6 +3588,40 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
        `url`, which is meant to). Not covered by the tail mask; mask it in `log` too (it can't use `tail` directly now)
        or accept it since the log file is the user's own.
 
+## WS-36 · Proposal: safer widget installs from the Navigator (pinned, reviewed versions)
+- **Type:** Security / design · **Severity:** Medium (before third-party widgets are listed) · **Status:** Open (proposal) · **Reporter:** PM (user question, 2026-11-30)
+- **Today:** `registry/index.json` lists repo URLs; `nav.install` clones the repo's current HEAD and `nav.update`
+  fast-forwards to the remote HEAD. A widget's JS runs in the shell page with the full `ctx` (trusted code). So a
+  listed widget's owner could push a harmful update and every user who presses Update gets it, unreviewed.
+- **Proposal:**
+  - The index pins each widget to a **commit SHA** (and a version). Install checks out exactly that commit;
+    Update moves only to the SHA in a newer index. A new version = a pull request to WidgetSystem's index, which we
+    review (diff since the last pinned SHA). This is the Homebrew / Obsidian community-plugin model.
+  - Show "reviewed" vs "your own folder" clearly; widgets added with `widgetctl path add` stay possible, at the
+    user's own risk.
+  - Keep the existing checks (https GitHub URLs only, no code run at install, explicit `shell`/`network` consent).
+- **Later (WS-38):** a real sandbox for third-party widgets.
+
+## WS-37 · Proposal: "Write your first widget" guide + `widgetctl new` scaffold + listing rules
+- **Type:** Docs / DX · **Severity:** Medium (before inviting widget authors in the post) · **Status:** Open (proposal) · **Reporter:** PM (user question, 2026-11-30)
+- **Today:** `docs/WIDGET_API.md` is a full reference, and the README has a short "Writing a widget" section, but
+  there's no step-by-step path from zero to a listed widget.
+- **Proposal:**
+  - `docs/WRITING_WIDGETS.md`: create (`widgetctl new <id>` → widget.json, main.js, style.css, README, run.sh via
+    export-solo), run it (`widgetctl path add .`, hot reload, devtools), use the theme tokens and kit classes,
+    storage, performance rules (paints cost CPU: no idle loops), permissions, standalone mode, and how to get
+    listed (own GitHub repo + a PR to `registry/index.json` that pins a SHA, see WS-36; review checklist).
+  - The layout stays one repo per widget (like CyberTasks and DeskSprite): authors own their code, widgets run
+    standalone, and the registry is the single reviewed list. Built-ins stay in WidgetSystem/widgets/.
+  - A `CONTRIBUTING.md` and a widget template repo.
+
+## WS-38 · Idea (future): sandbox third-party widgets
+- **Type:** Security · **Severity:** — · **Status:** Open (idea) · **Reporter:** PM (2026-11-30)
+- **Idea:** run non-built-in widgets in a sandboxed iframe (no same-origin access, a CSP without network unless the
+  `network` permission is granted) with `ctx` as a postMessage bridge, so a widget can only do what its declared
+  permissions allow. Big change to the runtime (overlays, bubbles, layers cross the frame); do it before opening
+  the registry to many authors.
+
 ## Performance notes, round 1 (2026-11-25)
 
 A/B in the QA instance, 3 alternations × 10 s (hidden case 15 s), means shown as *with* vs *without*.
