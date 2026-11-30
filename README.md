@@ -4,7 +4,7 @@
 a task planner, and characters that walk across your screen, tear full-screen panels like paper
 and get patched up by a grumpy repair daemon. Every widget is a small HTML/CSS/JS folder.
 
-![WidgetSystem with the Night Cron theme](docs/media/hero.png)
+![WidgetSystem with the Night Cron theme: the stickman tears through a full-screen widget, and fsck patches the hole](docs/media/hero.gif)
 
 - **Not an app you Alt-Tab to.** One transparent layer below all your windows: hidden from Alt-Tab,
   the taskbar and the overview. Clicks on empty space go to your desktop. "Hide widgets" takes the
@@ -24,9 +24,9 @@ and get patched up by a grumpy repair daemon. Every widget is a small HTML/CSS/J
 |---|---|
 | **fsck** (built in) | The system's repair daemon, in a hi-vis vest that says `fsck`. It sleeps on its dock until cron wakes it. Then it patches torn panels, seals cracks after fights, moves lost objects to lost+found, offers to restart crashed widgets, and checks your CPU, memory, battery and widget alignment. It speaks in log lines and touches no files. |
 | **Mochi** (built in) | A small blob that needs food and fun, follows fsck around "helping", and naps at night. |
-| **[DeskSprite](https://github.com/NGdev2/DeskSprite)** (coming soon to the Navigator; runs standalone with `./run.sh`) | An Animator-vs-Animation stickman. Your installed apps come alive as characters. Draw weapons and fight him. Sometimes he tears his way through your full-screen widgets. |
+| **[DeskSprite](https://github.com/NGdev2/DeskSprite)** (install from the Navigator, or run it standalone with `./run.sh`) | An Animator-vs-Animation stickman. Your installed apps come alive as characters. Draw weapons and fight him. Sometimes he tears his way through your full-screen widgets. |
 
-![The stickman tears in, fsck repairs](docs/media/tear-and-repair.gif)
+![Orange rides a widget while it's dragged; Mochi gets fed](docs/media/mochi-and-orange.gif)
 
 ## Widgets
 
@@ -35,6 +35,8 @@ and get patched up by a grumpy repair daemon. Every widget is a small HTML/CSS/J
 | **[CyberTasks](https://github.com/NGdev2/CyberTasks)** | Daily Jobs + Week Plan with routines (every day, days of the week, day of the month, yearly, one date), streaks and carry-over |
 | clock, system monitor | built in |
 | yours | see [docs/WIDGET_API.md](docs/WIDGET_API.md) |
+
+![CyberTasks: tick the day's jobs, then the 7-day schedule](docs/media/cybertasks.gif)
 
 ![Night Cron and Glass](docs/media/themes.png)
 
@@ -66,6 +68,8 @@ back within reach, and they return to their old spot when the bigger screen does
 - **Right-click a widget** for its menu. **Drag any empty spot** of a widget to move it (or Ctrl+drag
   anywhere on it). **Esc** leaves edit mode or full screen.
 - **`widgetctl`**: `list · add <widget>[:variant] · install <id> · theme <id> · send <target> <json> · edit · snapshot out.png · log`
+
+![✦ → Navigator → install DeskSprite](docs/media/navigator.gif)
 
 ## Writing a widget
 

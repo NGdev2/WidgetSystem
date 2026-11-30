@@ -3,3 +3,4 @@ __pycache__/
 .venv/
 perf/results/
 docs/media/POST.md
+docs/media/video/
