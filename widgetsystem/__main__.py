@@ -12,15 +12,16 @@ from pathlib import Path
 config = None  # imported in main(), after solo mode has set up its own paths
 
 
-def _already_running(port):
+def _already_running():
+    """The port of this instance if it is already running (its runtime file answers), else None."""
     try:
         info = json.loads(config.RUNTIME_FILE.read_text())
         req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/api/ctl.list", data=b"{}",
                                      headers={"X-WS-Token": info["token"]})
         urllib.request.urlopen(req, timeout=1)
-        return True
+        return info["port"]
     except Exception:  # noqa: BLE001
-        return False
+        return None
 
 
 def setup_solo(args):
@@ -72,13 +73,31 @@ def main():
     if args.solo:
         write_solo_config(args)
 
-    if _already_running(args.port):
-        print("WidgetSystem is already running (widgetctl quit to stop it)")
-        sys.exit(1)
+    # Messages go to stderr: `widgetctl start` sends stderr to the log and shows its end (WS-33).
+    name = args.solo_id if args.solo else "WidgetSystem"
+    running = _already_running()
+    if running:
+        sys.exit(f"{name} is already running on port {running} (widgetctl stop to stop it)")
+
+    if not args.headless:
+        # Fail before serving, so `widgetctl start` doesn't report a start that dies right after (missing
+        # python3-gi / WebKit2GTK, no display).
+        try:
+            from .host_gtk import Gtk
+        except (ImportError, ValueError) as e:
+            sys.exit(f"{name} needs GTK 3 and WebKit2GTK 4.1 for Python (python3-gi, python3-gi-cairo, "
+                     f"gir1.2-webkit2-4.1): {e}")
+        ok = Gtk.init_check(None)
+        if not (ok[0] if isinstance(ok, tuple) else ok):
+            sys.exit(f"{name} cannot open a display (run it in your desktop session, or use --headless)")
 
     from .server import App, serve
     app = App(port=args.port, debug=args.debug)
-    serve(app)
+    try:
+        serve(app)
+    except OSError as e:
+        sys.exit(f"{name} cannot listen on port {app.port}: {e.strerror or e}. Another program uses it? "
+                 "Start with --port N to pick another.")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     if args.headless:
