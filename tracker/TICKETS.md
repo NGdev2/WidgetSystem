@@ -2036,6 +2036,32 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     menu, help, gallery, Navigator), synthetic drag of Mochi (region covers it), feed / wake / porch / fsck-follow
     regression pass, a bob-in-place sweep, `tests/` run.
   - **Code concern (see WS-28):** the stale-rows slack can keep a larger region than intended after a vertical move.
+- **Review + QA (2026-11-30, in progress; paused at the user's request; snapshot snap13 for WS-19 items, snap15 for the shown runs; no verdict yet):**
+  - **Verified:**
+    - **Asleep** (energy 5, 120 s, load 2.4-3.2): **0 paints**, no X-shape changes; web 0.64 %, host 0.69 % against an empty layer
+      right after (2 x 60 s): web 0.28-0.32 %, host 0.68-0.72 %, so about +0.34 web and ~0 host.
+    - **Modal open/close in the X input shape** (page-side triggers, 5 trials each, call to full-window shape, eval round trip is
+      about 5 ms): launcher menu 30-42 ms, context menu 28-39, help dialog 29-36, gallery 14-48, Navigator 56-171 (first
+      trial of each kind 90-600). Close (Esc) back to rects 16-56 ms. No case waited for the 120 ms poll.
+    - **Synthetic drag** (page-side pointer events, 330 moves over a path across the screen): the pointer point is inside the
+      region 100 % of samples at 100 px/s and 97 % at 300 px/s (HEAD: 100 % / 99.4 %). The whole Mochi rect is inside 73 % / 38 %
+      of samples (HEAD, 10 px pad: 87 % / 41 %), a lag of up to 127 ms / 317 ms behind the 120 ms poll; after the release it settles
+      inside the region. Not a regression in kind (HEAD polled at the same 120 ms); the smaller pad (WS-28) costs a little
+      coverage in a fast drag.
+    - **Regression pass:** feed from the floor (Mochi hops home in 1.3 s, "nom nom" bubble shown), wake by click (class `sleep`
+      removed at once; feed wakes too), porch (nest moved to y = 20: Mochi on the porch in 1.2 s; moved back to y = 700: on the
+      nest in 0.8 s), fsck-follow (nest beside fsck's dock: Mochi walks to the nest edge and stays on its surface, never falls).
+      No errors in the log.
+    - **Tests:** `unittest discover tests`: 14 OK.
+  - **Shown Mochi, Mochi alone, hour pinned to 14:00, stock nest (60, 798), 300 s each (snap13):** 0.71, 0.33 and **1.83** paints/s
+    (web 0.99 / 0.74 / 1.65 %, host 1.10 / 0.87 / 1.67 %, load 0.8-1.2). The 1.83 run (548 paints) is unexplained: the three
+    runs ran back to back and nothing else was driven on the instance. A 430 s run with a MutationObserver probe on snap13 gave
+    **0.48** paints/s (every 10 s window with paints matched pet style/class mutations, bubbles, no other source), and a 600 s probe
+    run on snap15 gave **0.48** (60 windows, max 1.6/s in one window). The dev's four runs were 0.33-0.47.
+  - **Open question for the dev:** is there any path that gives a long burst (Mochi hopping in loops, `homing`)? Worth a probe
+    run that logs paints per 10 s window to catch a burst. The mean over my runs is above the dev's, so the ~0.5 target holds
+    in the probe runs but not in every 300 s run.
+  - **Not done yet:** decide the verdict (a repeat of the 300 s run, ideally two more, to see whether bursts like 1.83 recur).
 - **History:**
   - 2026-11-25 · QA · Open · filed
   - 2026-11-25 · Dev · In Progress · paced ctx.raf, grid-snapped region, Mochi write guards; 5.7 → 3.25 points, region left
@@ -3011,10 +3037,63 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - **Not done yet:** live band measurement (walking on the floor and after hops, 0.5 s samples), the bob-in-place sweep
     (20 heights x 6 s), creatures at the screen edges (negative / over-wide rects), several creatures (fsck + Mochi).
     Dragging was only to be tested with synthetic pointer events from the page, not real input.
+- **Dev notes (2026-11-30): row slack bounded (reviewer's finding).**
+  - **Fix (`shell/runtime.js` `addSnapped()` in `updateRegion()`):** the previous rows are kept only if, besides the
+    1 px pad rule:
+    - they are at most one grid step from the fresh rows (`|y - prev[0]| <= G && |y1 - prev[1]| <= G`), as suggested;
+    - and the band they leave above and below the element is at most `pad + G + 3` = 24 px (`cap`).
+  - **Why the cap:** a node simulation of the grid logic showed the one-step rule alone still allows a 37 px band
+    (rows from a pose up to ~31 px higher are still one step away). The cap is what bounds it. It also covers an
+    overlay that shrinks.
+  - **Simulation** (element 56 px tall, every start offset in 0.25 px steps, moves of −40…+40 px):
+
+    | rule | max band after a move | worst bob (80 steps, 3 px) |
+    |---|---|---|
+    | before (pad rule only) | 39 px | 0 updates |
+    | + one-step rule | 37 px | 0 |
+    | + one-step rule + 24 px cap (new) | **24 px** | 0, or 1 right after an earlier move |
+    | cap 21 (too tight) | 21 px | 80 (every step) |
+
+  - **Live check** (isolated instance, Mochi alone and asleep, its overlay moved from the page; region updates
+    counted by wrapping `fetch` for `host.inputRegion`; band read from the sent rects):
+    - **Bob in place:** 20 feet heights 1048…1029, 6 s each, 3 px up/down at 8 Hz: **0 updates at every height**
+      (the 4 updates of the run were the moves to a new height).
+    - **Band after a vertical move:** 800 cases (32 start heights × moves of −24…+24 px, rows reset before each):
+      max top **24**, bottom **24** px (simulated 39 before).
+    - **Natural behaviour** (Mochi awake, 130 s; it stayed on its nest): 0.15 region updates/s; band on the nest
+      left ≤ 21, right ≤ 20, top ≤ 12, bottom ≤ 21 px.
+  - **Not re-run:** the floor walk and CPU (one extra comparison per overlay per 120 ms tick; no change to paints).
+  - **Files:** `shell/runtime.js` (`addSnapped()`: the comment, `cap`, and the two added conditions).
+- **Review + QA (2026-11-30, in progress; paused at the user's request; snapshot snap15 with the dev's cap fix; no verdict yet):**
+  - **Diff read** (`shell/runtime.js` `addSnapped()` only): rows are kept only if the element has >= 1 px of pad inside them, the
+    rows are within one grid step of the fresh rows, and the band they leave is <= pad + G + 3 = 24 px. That bounds the band and
+    covers a shrinking overlay. Logic matches the dev's note.
+  - **Live band, Mochi alone, 440 s of mixed actions** (floor drops at random x, hops home, jumps; X shape and page rect sampled
+    every 0.5 s; band = distance from the creature's rect to the end of the contiguous shape run through its centre; stationary
+    samples only; samples next to the nest merge with its rect and are excluded):
+
+    | | left | right | top | bottom |
+    |---|---|---|---|---|
+    | on the floor, n = 210 (min / max px) | 8 / 19 | 4 / 15 | 6 / 22 | 7 / 7 |
+    | all stationary samples, 2 runs (max px) | 19-20 | 18-20 | 12 / 22 | merge with nest |
+
+    Top max 22 <= 24; sides stay 4-20. Region updates 0.23-0.28/s with random hops and drops, 0.10/s in a quiet stretch.
+  - **Bob in place** (Mochi asleep, overlay moved from the page, 3 px at 8 Hz, 20 heights from 1048 to 1029, 6 s each): 3 updates in
+    120 s (at heights 1045, 1034, 1029), each within 0.1 s of the first bob step and none after. Cause (checked by logging the
+    shape): rows kept from the previous height leave a 22 px band, the first 3 px rise makes it 25 > 24, so the rows refresh
+    once. That is the dev's own "0, or 1 right after an earlier move" case; no continuous resending.
+  - **Screen edges:** dragging Mochi to the four corners and the top and bottom middle: the shape holds rects with negative origin
+    or beyond the window (for example (-48, -16, 96, 80)), the pointer position stays inside the shape, no error in the log, Mochi
+    settles on the floor afterwards. Same as before the fix (HEAD padded 10 px).
+  - **Several creatures** (fsck dock and Mochi): per-creature sides 6-20 px and top 12-16 px except where a creature stands at the
+    edge of its own dock or nest (the rects merge, 68-73 px at one side by design).
+  - **Not done yet:** nothing blocking; a last look at the dev's second mixed run if the 0.5 s sampling should be repeated with the
+    nest moved to the right edge. I'd accept WS-28 on this evidence once WS-19's verdict is settled (they share the tree).
 - **History:**
   - 2026-11-28 · QA · Open · filed from the WS-19 round-3 re-test
   - 2026-11-28 · Dev · Open · not started; plan noted
   - 2026-11-29 · Dev · In Review · 16 px grid + 5 px pad (band 5–21 px on the floor) and row slack so a bobbing creature doesn't resend the region (bob test 0 vs 79 updates/10 s); walking Mochi 0.11–0.21 updates/s
+  - 2026-11-30 · Dev · In Review · reviewer's finding fixed: row slack kept only within one grid step and a 24 px band cap; bob sweep 0 updates at 20 heights, max band after a move 24 px (was 39)
 
 ## WS-29 · Host services for break reminders: idle time, focused window, drawing above apps
 - **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM), for DS-24
@@ -3159,7 +3238,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · real Week Plan in 7D: 3 round trips 1854→2600→1854 and 2 reloads end whole on screen (PLAN at 1721); parked frame stays; drag/resize clear the fit
 
 ## WS-32 · The runtime file isn't removed on quit
-- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA (seen while testing WS-30)
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** QA (seen while testing WS-30)
 - **Observation:** in every mode (normal, solo, `--port`), `$XDG_RUNTIME_DIR/<instance>.json` stays after
   `widgetctl quit`. It's harmless today, because `widgetctl` and `run.sh` check that the instance answers, but a stale
   file holds a dead port and token.
@@ -3180,20 +3259,30 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     changed to another process before the quit. The process exited each time.
   - **Files:** `widgetsystem/server.py` (`import atexit`; `remove_runtime_file()` above `serve()`; the
     `atexit.register` line in `serve()`; the headless branch of `ctl.quit`), `tests/test_runtime_file.py` (new).
-- **Review + QA (2026-11-29, in progress; paused for the usage limit; code read from snap12, live check on snap11 which has the same server.py hunks):**
-  - **Verified:** `widgetctl quit` on a GTK instance (port 47871) removed `<instance>.json` from the runtime dir (the dir held
-    only dconf, pulse and the frames file afterwards); the process exited. Code: `remove_runtime_file()` compares the file's
-    `pid` with `os.getpid()` and ignores missing/unreadable files; it is registered with `atexit` only after `serve()`
-    writes the file, and `_already_running` exits before that, so a refused second start never removes the first instance's file;
-    headless `ctl.quit` calls it before `os._exit(0)`.
-  - **Small gap (non-blocking):** the SIGTERM handler is installed after `serve()`, so a SIGTERM in that short window
-    kills the process with the default action and leaves the file (allowed by the acceptance: a crash may leave it).
-  - **Not done yet:** SIGTERM on a GTK instance, a file naming another pid, SIGKILL then `widgetctl`/`run.sh` coping, solo mode
-    (needs a scratch HOME because `setup_solo` writes under the home dir), and running `tests/test_runtime_file.py`,
-    `test_permissions.py`, `test_solo.py`.
+- **Review + QA (2026-11-30, snapshot snap13; verdict: Accepted):**
+  - **Code:** `remove_runtime_file()` compares the file's `pid` with `os.getpid()` and ignores a missing or unreadable file. It is
+    registered with `atexit` only after `serve()` writes the file, and a refused second start exits before that. Headless
+    `ctl.quit` calls it before `os._exit(0)`.
+  - **Live, GTK host, isolated instance (scratch XDG dirs):**
+
+    | case | result |
+    |---|---|
+    | `widgetctl quit` | file removed, process gone |
+    | `kill -TERM` | file removed, process gone, no traceback in the log |
+    | file rewritten to name another pid, then `widgetctl quit` | file kept unchanged, process gone |
+    | `kill -9` | file stays (allowed); `widgetctl list` / `quit` say "cannot reach WidgetSystem" and exit 1 |
+    | start again over the stale file | starts, rewrites the file, `widgetctl list` works, quit removes it |
+
+  - **Solo mode** (scratch HOME, exported clock widget, `run.sh`): `start` / `stop` remove `solo-<id>.json`; `kill -TERM` removes it;
+    after `kill -9`, `run.sh list` reports it can't reach the instance and `run.sh start` replaces the stale file. Nothing was
+    written outside the scratch HOME.
+  - **Tests:** `test_runtime_file.py` 3/3, `test_permissions.py` 10/10, `test_solo.py` 1/1 (`unittest discover tests`: 14 OK).
+  - **Small gap (non-blocking):** the SIGTERM handler is installed after `serve()`, so a SIGTERM in that short window kills the
+    process with the default action and leaves the file (a crash may leave it).
 - **History:**
   - 2026-11-29 · PM · Open · filed from the QA note
   - 2026-11-29 · Dev · In Review · a clean quit (ctl.quit, SIGTERM, headless or GTK) removes the runtime file if it still names this pid; test added
+  - 2026-11-30 · QA · Accepted · quit, SIGTERM and solo remove the file; another pid's file kept; stale file after SIGKILL handled by widgetctl and run.sh; tests pass
 
 ## Performance notes, round 1 (2026-11-25)
 
