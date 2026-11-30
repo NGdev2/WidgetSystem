@@ -1,8 +1,8 @@
 # Widget API (v1)
 
 This is the contract between **WidgetSystem** (the host) and **widgets** (DeskSprite,
-CyberTasks, anything else). If you need something that is not here, ask: see
-[COMMS.md](COMMS.md).
+CyberTasks, anything else). If you need something that is not here, open an issue at
+[NGdev2/WidgetSystem](https://github.com/NGdev2/WidgetSystem/issues).
 
 ## 1. What a widget is
 

@@ -41,14 +41,20 @@ and get patched up by a grumpy repair daemon. Every widget is a small HTML/CSS/J
 ## Run
 
 ```bash
+# Debian/Ubuntu (most of it is preinstalled on Ubuntu 22.04+):
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 git
+
 git clone https://github.com/NGdev2/WidgetSystem && cd WidgetSystem
-python3 -m widgetsystem          # or: bin/widgetctl start
+bin/widgetctl start              # or run it in the foreground: python3 -m widgetsystem
+bin/widgetctl quit               # stop it
 ./install.sh                     # optional: widgetctl on your PATH + start at login
 ```
 
 You need Linux with an X11 desktop (GNOME, Xfce, …) or GNOME on Wayland (through XWayland, which
-GNOME runs by default), Python 3.10+, GTK 3 and WebKit2GTK 4.1. All of these come preinstalled on
-Ubuntu 22.04 and newer. There are no pip packages.
+GNOME runs by default), Python 3.10+, GTK 3 and WebKit2GTK 4.1 with the Python GObject bindings and
+cairo. There are no pip packages. `git` is only needed to install widgets from the Navigator. The
+local control port is 47800 (`--port N` picks another); it listens on 127.0.0.1 only and needs a token.
+Tested on Ubuntu with GNOME on Wayland.
 
 The widget layer covers your **primary monitor** only. With several monitors, widgets live on the
 primary one. After a monitor or resolution change, widgets that would end up off screen are pulled
