@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""WS-33: `widgetctl start/stop` and the exported `run.sh` report what happened: "started <id> on port N",
+"""WS-33/35: `widgetctl start/stop` and the exported `run.sh` report what happened: "started <id> on port N",
 "already running on port N", "failed to start, see <log>" (exit 1), "<id> is not running" (exit 0).
 Runs headless with a throw-away HOME and XDG dirs, on free ports, then stops everything.
 
     python3 tests/test_widgetctl.py
 """
+import importlib.machinery
+import importlib.util
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -67,6 +71,62 @@ class Widgetctl(unittest.TestCase):
         self.assertIn(f"WidgetSystem failed to start, see {log}", out)
         self.assertIn(f"cannot listen on port {port}", out)     # the log's last lines are shown
         self.assertIn(f"cannot listen on port {port}", log.read_text())
+
+    def test_call_after_crash_says_not_running(self):
+        port = free_port()
+        self.addCleanup(self.ctl, "stop")
+        self.assertEqual(self.ctl("start", "--headless", "--port", str(port))[0], 0)
+        os.kill(json.loads((self.tmp / "run/widgetsystem.json").read_text())["pid"], signal.SIGKILL)
+        time.sleep(0.3)
+        self.assertEqual(self.ctl("list"), (1, "WidgetSystem is not running (widgetctl start)"))    # stale file, WS-35
+        self.assertEqual(self.ctl("stop"), (0, "WidgetSystem is not running"))
+
+    def test_unwritable_runtime_file_is_not_a_busy_port(self):
+        rt = self.tmp / "run/widgetsystem.json"
+        rt.write_text("{}")
+        rt.chmod(0o400)
+        code, out = self.ctl("start", "--headless", "--port", str(free_port()))
+        self.assertEqual(code, 1)
+        self.assertIn(f"WidgetSystem cannot write {rt}", out)
+        self.assertNotIn("cannot listen", out)
+
+    def test_parallel_starts_run_one_instance(self):
+        self.addCleanup(self.ctl, "stop")
+        ports = [free_port(), free_port()]
+        procs = [subprocess.Popen([sys.executable, str(CTL), "start", "--headless", "--port", str(p)], env=self.env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for p in ports]
+        outs = sorted(p.communicate(timeout=30)[0].strip() for p in procs)
+        self.assertEqual([p.returncode for p in procs], [0, 0], outs)
+        self.assertEqual(sum("already running" in o for o in outs), 1, outs)
+        self.assertEqual(sum(o.startswith("started") for o in outs), 1, outs)
+        self.assertEqual(self.ctl("stop"), (0, "stopped WidgetSystem"))
+        self.assertEqual(self.ctl("stop"), (0, "WidgetSystem is not running"))     # no orphan left to answer
+
+    def test_help_and_quoted_hints(self):
+        code, out = self.ctl("start", "--help")
+        self.assertEqual(code, 0)
+        self.assertIn("usage: widgetsystem", out)
+        self.assertNotIn("failed to start", out)
+        wdir = self.tmp / "dir with space"
+        wdir.mkdir()
+        (wdir / "widget.json").write_text(json.dumps({"id": "qa-sp"}))
+        self.assertEqual(self.ctl("export-solo", str(wdir))[0], 0)
+        run = lambda *a: self.run_cmd("sh", str(wdir / "run.sh"), *a)  # noqa: E731
+        self.assertEqual(run("list"), (1, f"qa-sp is not running ('{wdir}/run.sh' start)"))
+
+    def test_helpers(self):
+        loader = importlib.machinery.SourceFileLoader("widgetctl", str(CTL))
+        ctl = importlib.util.module_from_spec(importlib.util.spec_from_loader("widgetctl", loader))
+        loader.exec_module(ctl)
+        for bad in (0, -1, None):
+            self.assertFalse(ctl.pid_alive(bad))                # 0 would be our own process group
+        self.assertTrue(ctl.pid_alive(os.getpid()))
+        log = self.tmp / "t.log"
+        log.write_text("--- marker\nWidgetSystem serving on http://127.0.0.1:1/?token=s3cr3t_-x\nplain\n")
+        out = ctl.tail(log, 0)
+        self.assertNotIn("s3cr3t", out)
+        self.assertIn("http://127.0.0.1:1/?token=***", out)
+        self.assertIn("plain", out)
 
     def test_exported_run_sh(self):
         wdir = self.tmp / "qa-ctl"

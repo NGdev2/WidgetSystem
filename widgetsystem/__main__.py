@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import signal
 import sys
 import time
@@ -77,7 +78,8 @@ def main():
     name = args.solo_id if args.solo else "WidgetSystem"
     running = _already_running()
     if running:
-        sys.exit(f"{name} is already running on port {running} (widgetctl stop to stop it)")
+        cmd = shlex.quote(os.environ.get("WIDGETCTL_CMD", "widgetctl"))     # run.sh sets it (WS-35)
+        sys.exit(f"{name} is already running on port {running} ({cmd} stop to stop it)")
 
     if not args.headless:
         # Fail before serving, so `widgetctl start` doesn't report a start that dies right after (missing
@@ -96,6 +98,8 @@ def main():
     try:
         serve(app)
     except OSError as e:
+        if e.filename:        # not the bind: the runtime file could not be written (WS-35)
+            sys.exit(f"{name} cannot write {e.filename}: {e.strerror or e}")
         sys.exit(f"{name} cannot listen on port {app.port}: {e.strerror or e}. Another program uses it? "
                  "Start with --port N to pick another.")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

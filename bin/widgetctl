@@ -26,8 +26,11 @@
   widgetctl url                   print the dev URL (open in a normal browser)
   widgetctl log [-n N] [-f]       print the last N log lines (default 50); -f follows
 """
+import fcntl
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import urllib.request
@@ -36,6 +39,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 INSTANCE = os.environ.get("WIDGETSYSTEM_INSTANCE", "widgetsystem")
 CMD = os.environ.get("WIDGETCTL_CMD", "widgetctl")    # how hints name this tool (run.sh sets it to itself)
+HINT = shlex.quote(CMD)                               # CMD as typed in a hint (a path with a space is quoted)
 START_WAIT = 5    # seconds start waits for the new instance to answer (it usually takes well under 1 s)
 
 
@@ -84,7 +88,7 @@ def info():
     try:
         return json.loads(RUNTIME.read_text())
     except (OSError, ValueError):
-        sys.exit(f"{display_name()} is not running ({CMD} start)")
+        sys.exit(f"{display_name()} is not running ({HINT} start)")
 
 
 def call(method, params=None, timeout=10):
@@ -94,7 +98,10 @@ def call(method, params=None, timeout=10):
     try:
         res = json.loads(urllib.request.urlopen(req, timeout=timeout).read())
     except OSError as e:
-        sys.exit(f"cannot reach WidgetSystem: {e}")
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, ConnectionError):       # a stale runtime file after a crash (WS-35)
+            sys.exit(f"{display_name()} is not running ({HINT} start)")
+        sys.exit(f"cannot reach {display_name()}: {e}")
     if not res["ok"]:
         sys.exit(res["error"])
     return res["result"]
@@ -201,6 +208,8 @@ def export_solo(target):
 
 
 def pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:      # kill(0, 0) would signal our own process group: always "alive"
+        return False
     try:
         os.kill(pid, 0)
         return True
@@ -226,7 +235,19 @@ def start(args):
             args[k:k + 2 if a == "--solo" else k + 1] = ["--solo", str(d)]
             break
     name, runtime = display_name(instance), runtime_file(instance)
-    stop_hint = f"{CMD} stop to stop it"
+    if any(a in ("-h", "--help") for a in args):     # argparse prints help to stdout, which start drops
+        os.chdir(REPO)
+        os.execv(sys.executable, [sys.executable, "-m", "widgetsystem", *args])
+    stop_hint = f"{HINT} stop to stop it"
+    # One start at a time per instance (WS-35): the lock is held from the check until the new instance answers,
+    # so a parallel start waits and then sees "already running". It is released when we exit; the child doesn't
+    # inherit it. (Autostart runs `python3 -m widgetsystem` directly and is not covered.)
+    try:
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(runtime.with_suffix(".lock"), "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        lock = None     # can't lock (read-only or foreign run dir): start anyway; the in-process check still guards
     i = running(runtime)
     if i:
         print(f"{name} is already running on port {i['port']} ({stop_hint})")
@@ -260,6 +281,7 @@ def tail(path, pos, n=6):
             lines = f.read().decode(errors="replace").splitlines()[1:]    # [0] is the start marker
     except OSError:
         return ""
+    lines = [re.sub(r"token=[^\s&]+", "token=***", line) for line in lines]     # the log has the access token
     return "\n".join("  " + line for line in lines[-n:]) or "  (nothing in the log)"
 
 
@@ -271,11 +293,13 @@ def stop():
         print(f"{display_name()} is not running")
         return
     call("ctl.quit")
+    pid = i.get("pid")
     for _ in range(50):
-        if not pid_alive(i.get("pid", 0)):
-            break
+        if not (pid_alive(pid) if pid else running()):   # no pid in the file: wait until it stops answering
+            print(f"stopped {display_name()}")
+            return
         time.sleep(0.1)
-    print(f"stopped {display_name()}")
+    sys.exit(f"{display_name()} was asked to quit but is still running after 5 s" + (f" (pid {pid})" if pid else ""))
 
 
 def main(argv):
@@ -294,7 +318,15 @@ def main(argv):
         print(f"http://127.0.0.1:{i['port']}/?token={i['token']}")
     elif cmd == "log":
         n = rest[rest.index("-n") + 1] if "-n" in rest else "50"
-        os.execvp("tail", ["tail", "-n", n, *(["-f"] if "-f" in rest else []), str(log_file())])
+        # masked like start's tail: the log has the access token (`url` prints it on purpose)
+        p = subprocess.Popen(["tail", "-n", n, *(["-f"] if "-f" in rest else []), str(log_file())],
+                             stdout=subprocess.PIPE, text=True)
+        try:
+            for line in p.stdout:
+                print(re.sub(r"token=[^\s&]+", "token=***", line), end="", flush=True)
+        except KeyboardInterrupt:
+            p.terminate()
+        sys.exit(p.wait())
     elif cmd == "list":
         r = call("ctl.list")
         print("Widgets:")
