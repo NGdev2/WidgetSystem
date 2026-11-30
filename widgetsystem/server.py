@@ -3,6 +3,7 @@
 Everything the web runtime needs goes through here, so the same shell runs inside the
 desktop host window (GTK/WebKit) or in any normal browser for development.
 """
+import atexit
 import hashlib
 import json
 import mimetypes
@@ -356,7 +357,7 @@ class App:
             if self.host:
                 self.host.quit()
             else:
-                threading.Timer(0.2, lambda: os._exit(0)).start()
+                threading.Timer(0.2, lambda: (remove_runtime_file(), os._exit(0))).start()   # os._exit skips atexit
             return True
         if cmd.startswith("nav."):  # widgetctl browse/install/update/uninstall (navigator.py)
             return navigator.handle(self, cmd[4:], p)
@@ -478,6 +479,16 @@ def make_handler(app: App):
     return Handler
 
 
+def remove_runtime_file():
+    """On a clean quit: remove the runtime file, but only if it still names this process, so a second instance's
+    file is never deleted (WS-32). A crash may leave it; widgetctl and run.sh check that the instance answers."""
+    try:
+        if json.loads(config.RUNTIME_FILE.read_text()).get("pid") == os.getpid():
+            config.RUNTIME_FILE.unlink()
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def serve(app: App):
     httpd = ThreadingHTTPServer(("127.0.0.1", app.port), make_handler(app))
     httpd.daemon_threads = True
@@ -485,5 +496,6 @@ def serve(app: App):
     threading.Thread(target=app.watch_loop, daemon=True, name="watch").start()
     config.RUNTIME_FILE.write_text(json.dumps({"port": app.port, "token": app.token, "pid": os.getpid(), "log": str(config.LOG_FILE)}))
     os.chmod(config.RUNTIME_FILE, 0o600)
+    atexit.register(remove_runtime_file)
     app.log(f"WidgetSystem serving on http://127.0.0.1:{app.port}/?token={app.token}")
     return httpd
