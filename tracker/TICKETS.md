@@ -1796,7 +1796,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · analog with seconds off: seconds hand hidden, 2 mutations / 1 paint in 65 s, web 0.45 vs empty 0.33; seconds on unchanged at 1 paint/s
 
 ## WS-19 · Mochi is the main idle CPU cost: ~2.4 % web + ~2.2 % host on average, and its loop wakes at 144 Hz to draw 40 fps
-- **Type:** Performance · **Severity:** Medium · **Status:** In Review · **Reporter:** QA
+- **Type:** Performance · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
 - **Observation:** of the default layout (clock + sysmon + Mochi), Mochi accounts for almost all of the idle cost.
   It walks or jumps for a few seconds every 4–13 s. While moving:
   - `ctx.raf` re-requests a frame on every vsync and only skips the callback below the fps cap, so the page wakes
@@ -2062,6 +2062,69 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     run that logs paints per 10 s window to catch a burst. The mean over my runs is above the dev's, so the ~0.5 target holds
     in the probe runs but not in every 300 s run.
   - **Not done yet:** decide the verdict (a repeat of the 300 s run, ideally two more, to see whether bursts like 1.83 recur).
+- **Dev notes (2026-11-30, burst hunt, part 1; superseded by the result below):**
+  - **Probe:** isolated instance, Mochi alone at the stock nest (60, 798), hour pinned to 14, host paint counter
+    (`WIDGETSYSTEM_PERF_FRAMES`) read every second. In the page, per second: MutationObserver counts split by source
+    (Mochi transform, Mochi class, body squash, "z", bubbles, nest, frame, other), pointer events, region calls,
+    the hovered element.
+  - **Three 300 s runs:** 0.45, 0.49, 0.38 paints/s. No burst. Every paint lines up with a Mochi walk step,
+    a blink, a squash or a bubble, within the 1 s sampling skew. One unexplained pair of seconds in 900 s
+    (7 draws, no DOM change, no pointer).
+  - **Mochi alone can't make 1.83/s:** a trip is ≤ 120 px at 70 px/s (≤ ~15 frames at 8 fps), decisions every
+    10–24 s, and from the nest Mochi has nowhere to jump. Even back-to-back maximum trips stay well under 548
+    paints in 300 s. So the burst most likely came from outside Mochi's logic.
+  - **Costs measured for other sources** (Mochi asleep, so the counter is 0 at rest):
+    - hover in + out over a frame (the controls' and resize handle's 0.15 s fades): **14 paints**; each nest
+      button hovered adds its own 0.15 s fade in and out;
+    - a typing bubble ("hello there"): **13 paints**;
+    - 50 `widgetctl eval` calls: 0 paints.
+  - **Leading suspect:** the real pointer crossing the nest (it sits next to the dock's corner). The QA run had no
+    pointer probe, and nothing in Mochi's code explains it. Next: a long run with the pointer counter while the
+    user works normally, and a check of the Hidamari wallpaper updates (a new `picture-uri` sends a `theme` event
+    and re-applies the glass on every frame).
+- **Dev notes (2026-11-30, burst hunt result): In Review.**
+  - **30 min probe run** (same probe, after the reboot; also logs the wallpaper URI every 10 s): **0.41 paints/s**.
+    The six 300 s windows: 0.40, 0.31, 0.44, 0.45, 0.43, 0.43. No burst, no pointer over the layer, no wallpaper
+    change. The page's 1 s timer drifts ~0.4 % against the host counter, so rows were matched with a per-block lag
+    (1–7 s). After that, 22 of 735 draws have no page change next to them.
+  - **Where the paints go** (same run, per hour): ~175 walk steps × ~6 frames = 0.29/s, ~93 blinks × 2 = 0.10/s,
+    bubbles ~0.02/s. No squash (from the nest Mochi only walks; it never jumps).
+  - **Mochi's own ceiling** (Monte Carlo of `decide()`: walks ≤ 120 px at 70 px/s drawn at 8 fps, rests 10–24 s,
+    blinks every 12–24 s, a bubble on 10 % of decisions; 200 000 windows of 300 s): mean **0.46**, p99 0.60,
+    p99.99 0.69, max **0.74** paints/s. The measured means (0.38–0.49) match. QA's 0.71 and 1.83 runs are above
+    this, so the extra paints came from outside Mochi's logic.
+  - **Ruled out** (Mochi asleep, so the counter reads 0 at rest): 50 `widgetctl eval` calls, 0 paints; a second
+    instance starting, idling, expanding a widget to full screen and quitting, 0 paints in this window.
+  - **The remaining outside source that fits:** the real pointer over the nest frame. One hover in and out costs
+    **14 paints** (the 0.15 s fades of the frame controls and resize handle), and each nest button crossed adds its
+    own 0.15 s background fade in and out. The stock nest (60, 798) sits next to the dock's lower corner, so
+    reaching the dock can cross it. About 410 extra paints, as in the 1.83 run, means 20–30 passes in 5 min. QA's
+    run had no pointer counter, so this can't be confirmed for that run. A typing bubble costs 13 paints; Mochi
+    only types at mount and for `say` messages.
+  - **No defect found in Mochi or the host. No code change.**
+  - **Proposed acceptance:**
+    - Shown Mochi alone, with no pointer over the layer: mean ≤ 0.5 paints/s over at least three 300 s runs, and
+      no 300 s window above **0.75** (the model's maximum). A run with pointer activity over the layer (the probe's
+      `pointermove` count > 0) is reported separately, not counted.
+    - Asleep: 0 paints (met before).
+  - **Possible follow-up (not WS-19, needs a ticket):** step the hover fades (`.ws-controls`, `.ws-resize`,
+    `.ws-btn` background) like the bubbles (`steps(2)`), so a hover pass costs ~4 paints instead of ~14. That
+    changes how every frame feels on hover, so it needs a decision.
+  - **Probe** (for QA, in the page, nothing in the repo): a MutationObserver on the document, the frame's shadow
+    root and the overlay roots, grouped by source, plus `pointermove`/`pointerover`, `resize`, region calls; a
+    host-side reader of `WIDGETSYSTEM_PERF_FRAMES` every second.
+- **QA final (2026-11-30, snapshot snap18, accepted under the proposed acceptance):** isolated instance per run, Mochi alone at the stock nest, 25 s settle, then 300 s; host paints per second (`WIDGETSYSTEM_PERF_FRAMES`) next to an in-page pointer counter (`pointermove`/`pointerover`/`pointerenter` on the window, the document and the nest frame, per second).
+
+    | Run | Paints/s | Pointer events | Paints/s, pointer-free seconds | Web / host CPU | Load |
+    |---|---|---|---|---|---|
+    | 1 | 0.557 | 0 | 0.557 (299 of 299 s) | 1.03 / 1.10 % | 0.5-1.9 |
+    | 2 | 0.447 | 0 | 0.447 | 1.04 / 1.09 % | 0.4-2.4 |
+    | 3 | 0.457 | 0 | 0.457 | 1.10 / 1.15 % | 0.9-1.8 |
+    | Mean | **0.487** | 0 | 0.487 | | |
+
+    - Mean 0.487 <= 0.5 over three runs, highest 300 s window 0.557 <= 0.75, no pointer activity in any run. Asleep: 0 paints (earlier QA, unchanged code).
+    - Note: run 1 has one 2 s burst (24 + 22 paints in two consecutive seconds, 35 s after the start, no pointer, no page change counted by the probe); without it the run is 0.40. Not reproduced in runs 2-3; the largest 10 s window elsewhere is 17 paints. The 1.83 run could not be reproduced and no pointer-free run came near it.
+    - Verdict: Accepted (WS-19 and WS-28 share `shell/runtime.js` `updateRegion`; committed together).
 - **History:**
   - 2026-11-25 · QA · Open · filed
   - 2026-11-25 · Dev · In Progress · paced ctx.raf, grid-snapped region, Mochi write guards; 5.7 → 3.25 points, region left
@@ -2072,6 +2135,8 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-28 · Dev · In Progress · round 4 tuning in place (8 fps waddle, shorter/rarer walks, blinks 12–24 s, still z); not measured yet
   - 2026-11-29 · Dev · In Progress · round 4 version A measured (0.61, 0.45); version B series running
   - 2026-11-29 · Dev · In Review · version B: shown Mochi 0.33/0.47/0.41/0.41 paints/s over four 300 s runs (mean 0.41); asleep 0 paints in 120 s
+  - 2026-11-30 · Dev · In Review · burst hunt: 3 × 300 s + 30 min probed runs 0.31–0.49 per 300 s, no burst; Mochi's own max 0.74 (model), so QA's 1.83 came from outside (likely pointer hovers, 14 paints each); no code change; acceptance proposed
+  - 2026-11-30 · QA · Accepted · 3 x 300 s shown Mochi alone, 0.557 / 0.447 / 0.457 paints/s (mean 0.487), no pointer events, max window 0.557 <= 0.75; one 2 s burst in run 1 noted
 
 ---
 
@@ -2976,7 +3041,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · QA · Accepted · show costs 5–9 paints (empty layer 5, control 20), 4-step fade stays, frame added while hidden still pops, hidden 0 paints, drag/resize/expand/edit intact
 
 ## WS-28 · Clicks within ~35 px of a moving creature no longer reach the desktop (32 px region grid)
-- **Type:** Bug (UX) · **Severity:** Low · **Status:** In Review · **Reporter:** QA
+- **Type:** Bug (UX) · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation:** since WS-19, `updateRegion()` (`shell/runtime.js`) pads interactive overlays by 10 px and snaps
   them outward to a 32 px grid. The input region around a creature is up to ~42 px wider than the creature on each
   side; it was 10 px. Clicks in that band land on the widget layer (and do nothing) instead of the desktop. App
@@ -3089,11 +3154,13 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     edge of its own dock or nest (the rects merge, 68-73 px at one side by design).
   - **Not done yet:** nothing blocking; a last look at the dev's second mixed run if the 0.5 s sampling should be repeated with the
     nest moved to the right edge. I'd accept WS-28 on this evidence once WS-19's verdict is settled (they share the tree).
+- **QA final (2026-11-30):** the three 300 s runs above (snap18, cap fix) ran without error; combined with the earlier live band measurements (floor sides 4-20 px, top max 22 <= 24, bob in place no continuous resend, edges and several creatures fine) and the region updates of 0.1-0.3/s, accepted together with WS-19.
 - **History:**
   - 2026-11-28 · QA · Open · filed from the WS-19 round-3 re-test
   - 2026-11-28 · Dev · Open · not started; plan noted
   - 2026-11-29 · Dev · In Review · 16 px grid + 5 px pad (band 5–21 px on the floor) and row slack so a bobbing creature doesn't resend the region (bob test 0 vs 79 updates/10 s); walking Mochi 0.11–0.21 updates/s
   - 2026-11-30 · Dev · In Review · reviewer's finding fixed: row slack kept only within one grid step and a 24 px band cap; bob sweep 0 updates at 20 heights, max band after a move 24 px (was 39)
+  - 2026-11-30 · QA · Accepted · band and bob checks verified on snap18; shares the WS-19 acceptance runs
 
 ## WS-29 · Host services for break reminders: idle time, focused window, drawing above apps
 - **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM), for DS-24
@@ -3283,6 +3350,229 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-11-29 · PM · Open · filed from the QA note
   - 2026-11-29 · Dev · In Review · a clean quit (ctl.quit, SIGTERM, headless or GTK) removes the runtime file if it still names this pid; test added
   - 2026-11-30 · QA · Accepted · quit, SIGTERM and solo remove the file; another pid's file kept; stale file after SIGKILL handled by widgetctl and run.sh; tests pass
+
+## WS-33 · v0.1: `run.sh` and `widgetctl start` hide failures; the solo runner can't pick a port
+- **Type:** Bug (UX) · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA (fresh-clone install test, 2026-11-30)
+- **Observation (fresh clones of CyberTasks and DeskSprite, isolated HOME):**
+  - `run.sh` and `widgetctl start` send output to /dev/null and always print "started <id>", also when the
+    instance is already running, a dependency is missing, or Python crashes.
+  - `run.sh` can't pass `--port`, so a port clash (solo ports are derived from the id, 47810-47999) has no workaround;
+    a busy port only says "already running".
+  - `./run.sh stop` when nothing runs prints `cannot reach WidgetSystem: <urlopen error [Errno 111] ...>` and exits 1.
+  - The bundled `solo/` copies are stale (VERSION 1d12783): `--solo . --port N` still crashes there (WS-30 is fixed
+    only in WidgetSystem). Re-export after this ticket.
+- **Acceptance:**
+  - start writes the log to a file, waits up to ~2 s for the runtime file / an answer, and prints either
+    "started <id> on port N" or "failed to start, see <log>" (with the last log lines) and exits non-zero;
+  - "already running" names the port and how to stop it; `run.sh --port N` (or `PORT=N ./run.sh`) works;
+  - `run.sh stop` / `widgetctl quit` with nothing running says "<id> is not running" (exit 0 or 1, documented);
+  - the change is made in `bin/widgetctl` and in the `run.sh` template written by `widgetctl export-solo`, then both
+    widget repos are re-exported (main session commits the bundles).
+- **Dev notes (2026-11-30):**
+  - **Fix:**
+    - `widgetctl start` (`start()`, new): if the instance answers, prints "<id> is already running on port N
+      (<cmd> stop to stop it)", exit 0. Otherwise it appends a `--- <time> <cmd> start <args>` marker to the
+      instance's log, starts it with stderr into that log (stdout dropped: the app writes its lines to the log
+      itself), and waits up to 5 s (`START_WAIT`) for the runtime file to name the new pid and answer. Then it prints
+      "started <id> on port N (<cmd> stop to stop it)", or "<id> failed to start, see <log>" with the last 6 lines
+      this start wrote, exit 1. `--solo DIR` is made absolute and selects the `solo-<id>` instance and its log.
+      A normal start answers in about 0.2 s.
+    - `widgetctl stop` (new alias) / `quit` (`stop()`): "<id> is not running", **exit 0**, when nothing answers (no
+      runtime file or a stale one). Otherwise it calls `ctl.quit`, waits up to 5 s for the pid to exit, and prints
+      "stopped <id>". Other commands now say "<id> is not running (<cmd> start)".
+    - Helpers: `runtime_file()`, `display_name()`, `default_log()` (solo path checked first, since `setup_solo` always
+      sets it), `running()`, `pid_alive()`, `tail()`. `WIDGETCTL_CMD` names the tool in hints (run.sh sets it to `$0`).
+    - `run.sh` template (`RUN_SH`): `./run.sh [start] [--port N] [other widgetsystem args]` runs
+      `widgetctl start --solo "$PWD" ...`. Any other word goes to widgetctl (`stop`, `log`, `theme`, ...). POSIX sh,
+      checked with `dash -n`, run with sh and bash. Only `--port` is supported, not `PORT=N`, because many shells
+      export a `PORT` for other tools and it would silently move the widget.
+    - `widgetsystem/__main__.py` `main()`: messages go to stderr (so they land in the log that start shows):
+      "already running on port N" (`_already_running()` now returns the port), and "cannot listen on port N:
+      Address already in use ... Start with --port N to pick another" instead of a traceback. With the window, it
+      imports the GTK host and calls `Gtk.init_check()` **before** serving. Before this, a missing python3-gi /
+      WebKit2GTK or no display crashed only after the server answered, so start would have said "started".
+  - **Tests:** new `tests/test_widgetctl.py` (headless, throw-away HOME/XDG, free ports): start/already
+    running/stop/stop again/quit messages and exit codes, the runtime file removed; failure on a port held by
+    another socket (exit 1, log path and "cannot listen" shown); `export-solo` into a temp widget, then `run.sh
+    --port N --headless`, `run.sh start` (already running), `stop`, `stop` again. All 4 test files pass.
+  - **Live, exported runner** (`export-solo` into a scratch copy of CyberTasks, throw-away HOME and runtime dir,
+    ports 47848-47857, short GUI runs; the real widget repos untouched):
+    ```
+    $ ./run.sh --port 47850        -> started cybertasks on port 47850 (./run.sh stop to stop it)
+    $ ./run.sh                     -> cybertasks is already running on port 47850 (./run.sh stop to stop it)
+    $ ./run.sh stop                -> stopped cybertasks
+    $ ./run.sh stop                -> cybertasks is not running            (exit 0)
+    $ ./run.sh   (derived port 47848 held by another program; id renamed dev33-1 for this)
+    dev33-1 failed to start, see <HOME>/.local/share/widgetsystem-solo/dev33-1/widgetsystem/widgetsystem.log
+      dev33-1 cannot listen on port 47848: Address already in use. Another program uses it? Start with --port N to pick another.
+    $ env -u DISPLAY -u WAYLAND_DISPLAY ./run.sh --port 47854    (exit 1)
+      cybertasks cannot open a display (run it in your desktop session, or use --headless)
+    ```
+    Also: a missing GTK module ("needs GTK 3 and WebKit2GTK 4.1 for Python ..."), and a syntax error in the
+    runner (the traceback's last lines) both exit 1. `bash CyberTasks/run.sh ...` from another folder works, and
+    its hints name `CyberTasks/run.sh`.
+  - **For the PM:** re-export CyberTasks and DeskSprite (`widgetctl export-solo <dir>`); this also brings WS-30 into
+    their bundled runners.
+  - **Files:** `bin/widgetctl`, `widgetsystem/__main__.py`, `tests/test_widgetctl.py` (new).
+- **History:**
+  - 2026-11-30 · Dev · In Review · start waits and reports port or failure with the log; stop/quit idempotent; run.sh --port; GTK/display checked before serving
+  - 2026-11-30 · Reviewer + QA · Accepted · see the review/QA note below
+- **Review + QA (2026-11-30, frozen snapshot): Accepted.** No blocking findings; follow-ups below are Low.
+  - **Code:**
+    - `start()` appends a marker, starts the app with stderr in the instance's log and waits for the runtime file to
+      name the child's pid and answer. A stale file after SIGKILL (dead port, old pid) can't be mistaken for success,
+      and `serve()` writes the runtime file only after the bind, so a busy port leaves none. `--solo DIR` /
+      `--solo=DIR` resolve to the `solo-<id>` instance, runtime file and log, and DIR is made absolute (the child runs
+      with cwd = runner folder, which is also what finds `solo/widgetsystem`; the old `PYTHONPATH` isn't needed).
+      Runtime files are per instance and per `XDG_RUNTIME_DIR`, so another instance's file is never read.
+    - `run.sh`: valid POSIX sh (`dash -n`, run with sh and bash), `cd "$(dirname "$0")"` makes it work from any folder,
+      `$PWD` and `$@` are quoted (path with a space works), `--port N`, `start --port N`, `stop`, `log`, `list`, `theme`
+      pass through correctly.
+    - `__main__.py`: GTK import and `Gtk.init_check()` run only without `--headless`, after the already-running check,
+      so headless/browser mode never needs gi; the normal windowed start is unchanged (GUI starts below). Messages
+      use `sys.exit(str)` (stderr, exit 1).
+    - `install.sh` is unaffected: autostart runs `python3 -m widgetsystem` directly (not `widgetctl start`); the new
+      pre-check only adds a clear stderr message if there is no display at login.
+  - **Tests:** all 4 files in `tests/` pass on the snapshot (permissions 10, runtime_file 3, solo 1, widgetctl 3).
+  - **Live** (throw-away HOME/XDG/WIDGETSYSTEM dirs, ports 47848-47866, exports of CyberTasks, DeskSprite and
+    DeskSprite in a folder with a space; GUI runs of a few seconds, everything stopped afterwards):
+    - `./run.sh` (DeskSprite, derived port 47848): started; again: "already running on port 47848"; with `--port`
+      while running: same message; `stop`: "stopped"; `stop` again: "not running", exit 0.
+    - `--port N`, `start --port N`, `sh /abs/path with space/run.sh`, `bash rel/run.sh` from another cwd: all start/stop
+      and the hints show the path as typed.
+    - Failures (exit 1, log path and last log lines on stderr): default port held by another program ("cannot
+      listen on port 47848 ... Start with --port N"; `--port` workaround then starts), `env -u DISPLAY -u
+      WAYLAND_DISPLAY` and `DISPLAY=:99` ("cannot open a display"), `--bogus` (argparse usage shown). With
+      `--headless` and no display it starts fine. No runtime file is left by a failed start.
+    - SIGKILL: stale `solo-desksprite.json` stays; `stop` says "not running"; `start` on the same or another port works.
+    - Normal instance: `widgetctl start --port N` / second start (already running on N) / `quit` / `quit` again /
+      `theme` when stopped ("not running (widgetctl start)", exit 1).
+  - **Follow-ups (Low, none blocks the ticket):**
+    1. `bin/widgetctl` `call()` still says "cannot reach WidgetSystem: <urlopen error ...>" (exit 1) for every other
+       command after a crash left a stale file (`./run.sh list` after SIGKILL); use `display_name()` and
+       "is not running". Only `start`/`stop` got the nicer text.
+    2. Two simultaneous starts of one instance (`widgetctl start --headless --port A` and `--port B` in parallel):
+       both pass the already-running check and both serve; one runtime file wins, the other process is orphaned
+       (`stop` can't reach it) and the loser prints "still starting but doesn't answer", exit 1. Check-then-bind race,
+       existed before; rare (autostart plus a manual start in the first seconds).
+    3. `__main__.py` `main()`: `except OSError` around `serve(app)` also catches a runtime-file write failure
+       (e.g. a read-only or foreign-owned `<instance>.json`) and reports it as "cannot listen on port N: Permission
+       denied. Another program uses it?". Narrow it to the bind (or print the real path).
+    4. `stop()` prints "stopped <id>" even if the pid is still alive after its 5 s wait; `pid_alive(0)` is true for a
+       runtime file without `pid`, so that case always waits 5 s.
+    5. Cosmetic: hints with a space in the path aren't quoted (`/path with space/run.sh stop`); `./run.sh --help` ends
+       with "failed to start ... (nothing in the log)" because argparse help goes to the dropped stdout; the
+       "already running" text from `__main__.py` (race path only) says `widgetctl stop` even for run.sh; the log's
+       "serving on ...?token=" line can show up in the printed tail on "still starting".
+
+## WS-34 · v0.1: README gaps found by the fresh-clone test
+- **Type:** Docs · **Severity:** Medium · **Status:** In Progress · **Reporter:** QA (fresh-clone install test, 2026-11-30)
+- **Observation:** "no pip packages" but `python3-gi-cairo` (host_gtk imports cairo) and `git` (Navigator,
+  `widgetctl install`) are needed and not listed; no apt line; the default port 47800 and how to stop it aren't
+  next to the Run block; CyberTasks/DeskSprite READMEs use `widgetctl` as if on PATH (only after `./install.sh`);
+  DeskSprite README had a local path, a relative `../WidgetSystem` link and no clone line (fixed in DeskSprite
+  fdeb01b); DeskSprite README says "install from the Navigator" but the registry says "coming soon" (user
+  decision 2026-11-30: list it); DeskSprite README has no image.
+- **Acceptance:** each README has a copy-pasteable clone + dependency + run + stop block that works on a fresh
+  Ubuntu/GNOME; links resolve on GitHub; DeskSprite is installable from the Navigator.
+
+## WS-35 · widgetctl follow-ups from the WS-33 review
+- **Type:** Bug (UX) · **Severity:** Low · **Status:** Accepted · **Reporter:** Reviewer (WS-33, 2026-11-30)
+- **Items:**
+  1. The "still starting" log tail can print the `serving on http://127.0.0.1:N/?token=...` line: keep the token out of
+     terminal output (filter or mask it in the printed tail).
+  2. `call()` still says "cannot reach WidgetSystem: <urlopen error ...>" after a crash (`./run.sh list` after SIGKILL):
+     use `display_name()` and "is not running".
+  3. `__main__.py main()`: `except OSError` around `serve(app)` also catches a failed runtime-file write and reports it
+     as a busy port (repro: `chmod 400` the runtime file, then `start --headless --port N`).
+  4. `stop()` prints "stopped" even if the pid is alive after 5 s; `pid_alive(0)` is true for a runtime file with no pid.
+  5. Two parallel starts on different ports both pass the already-running check (pre-existing race; one process
+     orphaned).
+  6. Cosmetic: hints aren't quoted for paths with spaces; `./run.sh --help` ends with "failed to start (nothing in the
+     log)"; the race-path "already running" text names `widgetctl stop` even for `run.sh`.
+- **Acceptance:** 1-4 fixed with tests where practical; 5 either fixed (lock file) or documented; 6 tidied.
+- **Dev notes (2026-11-30):**
+  - **Fix** (all six, no new dependencies):
+    1. `tail()` masks `token=...` as `token=***` in the log lines it prints (the log file itself is unchanged).
+    2. `call()`: a refused connection (stale runtime file after a crash) now says "<name> is not running (<cmd> start)",
+       exit 1, like `info()`. Other failures (timeout, reset) keep "cannot reach <name>: ..." with the real name.
+    3. `__main__.py main()`: `except OSError` around `serve()` checks `e.filename`: a bind error has none and keeps
+       "cannot listen on port N ..."; a runtime-file write error has the path and now says "<name> cannot write
+       <file>: Permission denied".
+    4. `pid_alive()` is false for a missing, zero or negative pid (`kill(0, 0)` signalled our own process group).
+       `stop()` waits on the pid, or on the instance no longer answering when the file has no pid; if still alive
+       after 5 s it exits 1 with "<name> was asked to quit but is still running after 5 s (pid N)" instead of "stopped".
+    5. Fixed with a lock: `start()` takes `fcntl.flock(LOCK_EX)` on `<instance>.lock` next to the runtime file
+       before the already-running check and holds it until the new instance answers (or fails), so a parallel start
+       waits, then prints "already running". Released on exit; the child does not inherit it. Not covered: autostart,
+       which runs `python3 -m widgetsystem` directly (the in-process `_already_running()` check stays as backstop).
+    6. Hints use `HINT = shlex.quote(CMD)` (`'/path with space/run.sh' stop`); `start --help` / `-h` execs the app
+       in the foreground so argparse's usage is printed instead of "failed to start"; the race-path "already running"
+       text in `__main__.py` names `$WIDGETCTL_CMD` (run.sh sets it) instead of always `widgetctl`.
+  - **Files:** `bin/widgetctl` (`call`, `pid_alive`, `start`, `tail`, `stop`, `HINT`; the `run.sh` template is
+    unchanged, so the bundled runners only need a re-export to pick this up), `widgetsystem/__main__.py` (`main`),
+    `tests/test_widgetctl.py`.
+  - **Tests:** 5 new in `tests/test_widgetctl.py` (8 there, 22 in all, `python3 -m unittest discover tests` passes):
+    call after SIGKILL ("WidgetSystem is not running (widgetctl start)", exit 1); `chmod 400` runtime file
+    ("cannot write <file>", no "cannot listen"); two parallel starts on different ports (exactly one "started", one
+    "already running", one `stop` stops everything, no orphan); `start --help` prints usage and a run.sh in a folder
+    with a space hints `'<dir>/run.sh' start`; unit checks of `pid_alive(0/-1/None)` and the token mask in `tail()`.
+    The "still alive after 5 s" branch of `stop()` is not tested (needs a process that ignores quit).
+  - **Sample output:**
+    ```
+    $ ./run.sh list            (after kill -9)  -> qa-sp is not running ('/path with space/run.sh' start)
+    $ widgetctl start --headless --port N   (runtime file chmod 400) -> WidgetSystem failed to start, see <log>
+        WidgetSystem cannot write <XDG_RUNTIME_DIR>/widgetsystem.json: Permission denied
+    $ widgetctl start ... & widgetctl start ...   -> started WidgetSystem on port A (widgetctl stop to stop it)
+                                                     WidgetSystem is already running on port A (widgetctl stop to stop it)
+    $ ... "still starting" tail:  WidgetSystem serving on http://127.0.0.1:N/?token=***
+    ```
+- **History:**
+  - 2026-11-30 · Dev · In Review · items 1-6 fixed (start lock, honest stop, clearer call/write errors, token masked); 5 new tests
+  - 2026-11-30 · Reviewer + QA · Accepted · see the review/QA note below
+  - 2026-11-30 · PM · Accepted · fixed the review's 2 Low follow-ups before committing: the lock file open no longer
+    tracebacks (parent dir created; on OSError start goes on without the lock), and `widgetctl log` masks the token too
+    (checked: missing run dir starts, read-only run dir gives "cannot write", `log` shows only `token=***`; 22 tests pass)
+- **Review + QA (2026-11-30, frozen snapshot): Accepted.** All six items meet the acceptance; two Low follow-ups below.
+  - **Tests:** `python3 -m unittest discover tests` passes (22). Own repros (throw-away HOME/XDG/WIDGETSYSTEM dirs, ports
+    47840-47869, headless plus short GUI runs of an exported DeskSprite copy, also in a folder with a space) below.
+  - **1 token:** `start` success, "already running", failure, "still starting" and the `cannot write`/`cannot listen`
+    errors never print the token (grep `token=` over all outputs: only `token=***`). Patched copy (child pid never
+    matches) gave both the "still starting" and "failed to start" tails with the serving line masked; the log file
+    itself is unchanged.
+  - **2 call after crash:** after SIGKILL `list`, `send`, `add`, `eval`, `theme` say "<name> is not running (<cmd> start)",
+    exit 1, for the normal instance and `./run.sh list`; `stop` says "not running", exit 0. A listener that accepts but
+    never answers keeps "cannot reach WidgetSystem: timed out".
+  - **3 write error vs busy port:** `chmod 400` runtime file, read-only run dir with an existing lock, and a directory in
+    place of the file all give "cannot write <file>: <reason>"; a real busy port (held by another socket) still gives
+    "cannot listen on port N ... Start with --port N", and leaves no runtime file.
+  - **4 stop:** a stand-in server that ignores `ctl.quit` (with pid, and without pid): exit 1 after 5 s with "was asked to
+    quit but is still running after 5 s (pid N)". A server that exits on quit, runtime file with no pid / `pid: 0` / real
+    pid: "stopped" in about 0.15 s (before: 5 s for the no-pid case). Real instance, normal and with pid removed or
+    zeroed in the file: "stopped" in 0.35-0.45 s, no leftover process.
+  - **5 lock:** 4 parallel starts on 4 ports: one "started", three "already running on <that port>", one process, one
+    `stop` ends it. Busy port first plus two others: the first fails, the second starts, the third says "already
+    running". Lock file is `<instance>.lock` next to the runtime file in `XDG_RUNTIME_DIR` (solo and normal instance
+    have separate locks and don't block each other). A starter SIGKILLed while it holds the lock (waiting for an
+    answer): lock free at once, the child is alive and does not hold it, the next start says "already running" in
+    0.14 s; starter killed before the child spawned: the next start works. A direct `python3 -m widgetsystem` while an
+    instance runs is still refused (backstop). The empty `.lock` file stays after `stop` (harmless, flock is released
+    on exit; no stale-lock problem).
+  - **6 cosmetic:** hints quote a path with a space (`'<dir>/ds sp/run.sh' stop`, also in the `__main__.py` race-path text via
+    `WIDGETCTL_CMD`); `start --help` and `./run.sh --help` print argparse usage, exit 0.
+  - **Regression, WS-33 flow** (normal instance and exported DeskSprite run.sh, GUI and headless): start, start again,
+    `--port` while running, `list`, `stop`, `stop` again (exit 0), `--port` start after SIGKILL on another port, busy
+    port, no display ("cannot open a display", exit 1), `bash`/`sh` with relative and absolute paths: all as before.
+  - **Follow-ups (Low, none blocks the ticket):**
+    1. `start()` opens the lock file with no error handling: if `XDG_RUNTIME_DIR` points at a missing directory, is
+       read-only with no lock file yet, or the lock file belongs to someone else (the `/tmp` fallback when
+       `XDG_RUNTIME_DIR` is unset is shared by all users), `start` ends in a traceback
+       (`FileNotFoundError` / `PermissionError` at `open(...lock, "w")`). HEAD started fine with a missing run dir.
+       Create the parent (`mkdir(parents=True, exist_ok=True)`) and on `OSError` either continue without the lock or
+       exit with a one-line message.
+    2. `widgetctl log` / `./run.sh log` still print the log's `serving on ...?token=<live token>` line unmasked (also
+       `url`, which is meant to). Not covered by the tail mask; mask it in `log` too (it can't use `tail` directly now)
+       or accept it since the log file is the user's own.
 
 ## Performance notes, round 1 (2026-11-25)
 
