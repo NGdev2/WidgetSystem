@@ -3466,7 +3466,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
        "serving on ...?token=" line can show up in the printed tail on "still starting".
 
 ## WS-34 · v0.1: README gaps found by the fresh-clone test
-- **Type:** Docs · **Severity:** Medium · **Status:** In Progress · **Reporter:** QA (fresh-clone install test, 2026-11-30)
+- **Type:** Docs · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA (fresh-clone install test, 2026-11-30)
 - **Observation:** "no pip packages" but `python3-gi-cairo` (host_gtk imports cairo) and `git` (Navigator,
   `widgetctl install`) are needed and not listed; no apt line; the default port 47800 and how to stop it aren't
   next to the Run block; CyberTasks/DeskSprite READMEs use `widgetctl` as if on PATH (only after `./install.sh`);
@@ -3475,6 +3475,20 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   decision 2026-11-30: list it); DeskSprite README has no image.
 - **Acceptance:** each README has a copy-pasteable clone + dependency + run + stop block that works on a fresh
   Ubuntu/GNOME; links resolve on GitHub; DeskSprite is installable from the Navigator.
+- **QA retest (2026-11-30, fresh clones of all three public repos, isolated HOME/XDG/WIDGETSYSTEM_* dirs, ports 47840-47852):**
+  Accepted. Passed: the five apt packages are named in all three READMEs; `bin/widgetctl start --headless --port N`
+  prints the port and the stop command, a second start says "already running", `quit` stops it, a second `quit` says
+  "not running"; `widgetctl install desksprite` and `install cybertasks` clone from the Navigator registry; `add` works
+  on a GUI instance (headless answers "RuntimeError: no shell connected", expected); CyberTasks and DeskSprite
+  `./run.sh --port N`, `stop`, a second `stop` (exit 0, "not running"), a busy port ("cannot listen on port N ...",
+  exit 1), `./run.sh log` (token shown as `token=***`); tests: WidgetSystem 22 unittest OK, CyberTasks 67 node tests OK;
+  every README link and image resolves (relative files exist, GitHub URLs return 200); fresh clones stay clean in `git status`.
+  Remaining nits (none block v0.1): (1) the standalone runners' solo/VERSION says "WidgetSystem 70ebce9" while
+  WidgetSystem has since changed `host_gtk.py` (opt-in promo studio mode only), so re-export before tagging if an exact
+  match is wanted; (2) DeskSprite has no test suite (its README does not claim one; CyberTasks `python3 -m unittest`
+  does not apply, it uses `npm test`); (3) `widgetctl add` on a headless instance prints "RuntimeError: no shell
+  connected" instead of a plain sentence; (4) `tracker/TICKETS.md` is published in the WidgetSystem and DeskSprite repos
+  (no personal data found, but confirm that is intended).
 
 ## WS-35 · widgetctl follow-ups from the WS-33 review
 - **Type:** Bug (UX) · **Severity:** Low · **Status:** Accepted · **Reporter:** Reviewer (WS-33, 2026-11-30)
