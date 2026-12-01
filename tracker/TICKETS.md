@@ -3622,6 +3622,38 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   permissions allow. Big change to the runtime (overlays, bubbles, layers cross the frame); do it before opening
   the registry to many authors.
 
+## WS-39 · Creatures can act on each other: actor pokes
+- **Type:** Feature (API) · **Severity:** Medium · **Status:** Open · **Reporter:** PM (user request, 2026-12-01; for DS-22, DS-23)
+- **Today:** `ctx.desktop.actors()` lists other widgets' creatures read-only. Nothing lets one creature affect
+  another, so Orange can't freeze fsck or pet Mochi.
+- **Plan:** `ctx.desktop.poke(actorId, {kind, ...data})` → `{ok}` or `{rejected}`; the owner widget gets an
+  `actor-poke` event `{actor, from, kind, data}` and decides what to do (it may ignore it). Kinds to start with:
+  `freeze` (`{ms}`, capped), `pet`, `greet`, `tease`, `tag`. Host rate limit per pair, only actors on screen, no
+  pokes while hidden. Document in WIDGET_API.md (API v2.1).
+- **Acceptance:** unit/QA test: a poke reaches only the target's widget, rate limits hold, unknown kinds are
+  delivered (widgets may extend them) but `freeze` longer than the cap is clamped.
+- **History:**
+  - 2026-12-01 · PM · Open · filed for DS-22/DS-23
+
+## WS-40 · fsck: varied repair timing, walks and spring-jumps to the job, can be frozen
+- **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM, 2026-12-01)
+- **Today:** fsck waits the repair delay (default 8 s), claims the tear at once, and "reboots" next to it (CRT off,
+  teleport, CRT on) whenever the target isn't on its own surface within 600 px.
+- **Plan:**
+  - **Not always immediately:** the start of a repair varies (sometimes right away, often 10–20 s, sometimes up to
+    ~1 min), staying well inside the 90 s TTL; the `repairDelay` setting becomes the minimum.
+  - **Travel with style:** mostly walk/roll and **jump** between surfaces: a squash-and-stretch hop with
+    anticipation and follow-through (desk-lamp style), and on longer gaps a **spring hop** (it pops a spring under
+    its wheel and bounces in arcs). The reboot-teleport stays as a rare move or a fallback (unreachable spots,
+    hidden layer).
+  - **Can be frozen** (WS-39 `freeze` poke): iced look, `T` STAT, shivering log lines, the claim isn't released
+    while frozen; thaws, grumbles, resumes. Also reacts to other pokes (Mochi/Orange, DS-23).
+  - Paint budget: frames only while moving (as today), no new idle loops.
+- **Acceptance:** over 10 tears, fsck reaches the hole by walking/jumping in at least 7; the start time varies;
+  freeze shows, holds, thaws and the repair completes; perf while travelling within noise of today's roll.
+- **History:**
+  - 2026-12-01 · PM · Open · user request (with DS-22)
+
 ## Performance notes, round 1 (2026-11-25)
 
 A/B in the QA instance, 3 alternations × 10 s (hidden case 15 s), means shown as *with* vs *without*.
