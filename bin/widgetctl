@@ -22,6 +22,8 @@
   widgetctl update <id>           git pull an installed widget (fast-forward only)
   widgetctl uninstall <id>        remove an installed widget (dev folders are only unregistered)
   widgetctl navigator             open the Navigator panel
+  widgetctl new <id> [dir]        create a starter widget in dir (default ./<id>);
+                                  --name "My Widget" sets its display name
   widgetctl export-solo <dir>     bundle a standalone runner (solo/ + run.sh) into a widget folder
   widgetctl url                   print the dev URL (open in a normal browser)
   widgetctl log [-n N] [-f]       print the last N log lines (default 50); -f follows
@@ -207,6 +209,54 @@ def export_solo(target):
     print(f"exported runner {rev} to {solo} and wrote {run}")
 
 
+TEMPLATE = REPO / "templates" / "starter"
+TEMPLATE_RENAME = {"widget.json.tmpl": "widget.json", "gitignore": ".gitignore"}
+
+
+def new_widget(args):
+    """Create a starter widget from templates/starter (WS-37): fill in the id, name and year, print next steps."""
+    import time
+    sys.path.insert(0, str(REPO))
+    from widgetsystem.registry import ID_RE       # the same id rule the registry and the Navigator apply
+    name = None
+    if "--name" in args:
+        k = args.index("--name")
+        if k + 1 >= len(args):
+            sys.exit('usage: widgetctl new <id> [dir] [--name "Name"]')
+        name = args[k + 1]
+        args = args[:k] + args[k + 2:]
+    if not args or len(args) > 2 or args[0].startswith("-"):
+        sys.exit('usage: widgetctl new <id> [dir] [--name "Name"]')
+    wid = args[0]
+    if not ID_RE.match(wid):
+        sys.exit(f"invalid widget id {wid!r}: use lowercase letters, digits and '-', starting with a letter or digit")
+    target = Path(args[1] if len(args) > 1 else wid).expanduser()
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        sys.exit(f"{target} already exists and is not empty; pick another folder")
+    if not TEMPLATE.is_dir():
+        sys.exit(f"the starter template is missing ({TEMPLATE}); run widgetctl from a WidgetSystem checkout")
+    name = (name or " ".join(p.capitalize() for p in wid.split("-") if p) or wid).strip()
+    if not name or any(ord(c) < 32 for c in name):
+        sys.exit("the name must be one line of text")
+    values = {"{{id}}": wid, "{{name}}": name, "{{year}}": time.strftime("%Y")}
+    target.mkdir(parents=True, exist_ok=True)
+    for src in sorted(TEMPLATE.iterdir()):
+        text = src.read_text()
+        for k, v in values.items():
+            # widget.json is JSON: the name goes in as a JSON string body (quotes, backslashes escaped)
+            text = text.replace(k, json.dumps(v)[1:-1] if src.name.endswith(".tmpl") else v)
+        (target / TEMPLATE_RENAME.get(src.name, src.name)).write_text(text)
+    d = shlex.quote(str(target))
+    steps = [(f"{HINT} path add {d}", "register the folder (once)"),
+             (f"{HINT} add {wid}", "put it on the desktop; save any file to hot-reload"),
+             (f"{HINT} export-solo {d}", "optional: write run.sh + solo/ so it runs standalone")]
+    w = max(len(c) for c, _ in steps)
+    print(f"created {name} ({wid}) in {target}\n\nNext steps:")
+    for c, note in steps:
+        print(f"  {c.ljust(w)}   {note}")
+    print("\nGuide: docs/WRITING_WIDGETS.md in WidgetSystem")
+
+
 def pid_alive(pid):
     if not isinstance(pid, int) or pid <= 0:      # kill(0, 0) would signal our own process group: always "alive"
         return False
@@ -307,6 +357,8 @@ def main(argv):
         print(__doc__.strip())
         return
     cmd, rest = argv[0], argv[1:]
+    if cmd == "new":
+        return new_widget(rest)
     if cmd == "export-solo":
         return export_solo(Path(rest[0]).expanduser().resolve())
     if cmd == "start":
@@ -354,7 +406,8 @@ def main(argv):
     elif cmd == "eval":
         print(call("ctl.eval", {"js": rest[0]}))
     elif cmd == "path":
-        print(json.dumps(call(f"ctl.path.{rest[0]}", {"path": rest[1]}), indent=2))
+        # absolute here: the server resolves paths against its own working directory (the repo), not ours
+        print(json.dumps(call(f"ctl.path.{rest[0]}", {"path": os.path.abspath(os.path.expanduser(rest[1]))}), indent=2))
     elif cmd == "browse":
         nav_browse("--refresh" in rest)
     elif cmd in ("install", "update", "uninstall"):

@@ -3603,7 +3603,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 - **Later (WS-38):** a real sandbox for third-party widgets.
 
 ## WS-37 · Proposal: "Write your first widget" guide + `widgetctl new` scaffold + listing rules
-- **Type:** Docs / DX · **Severity:** Medium (before inviting widget authors in the post) · **Status:** Open (proposal) · **Reporter:** PM (user question, 2026-11-30)
+- **Type:** Docs / DX · **Severity:** Medium (before inviting widget authors in the post) · **Status:** Accepted · **Reporter:** PM (user question, 2026-11-30)
 - **Today:** `docs/WIDGET_API.md` is a full reference, and the README has a short "Writing a widget" section, but
   there's no step-by-step path from zero to a listed widget.
 - **Proposal:**
@@ -3614,6 +3614,118 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - The layout stays one repo per widget (like CyberTasks and DeskSprite): authors own their code, widgets run
     standalone, and the registry is the single reviewed list. Built-ins stay in WidgetSystem/widgets/.
   - A `CONTRIBUTING.md` and a widget template repo.
+- **Dev notes (2026-12-01): built; tested; In Review.**
+  - **`widgetctl new <id> [dir] [--name "..."]`** (`bin/widgetctl` `new_widget`): copies `templates/starter/` into
+    `dir` (default `./<id>`), fills in id, name and year, prints the next steps (`path add`, `add`, `export-solo`).
+    - The id is checked with the registry's own `ID_RE` (imported from `widgetsystem/registry.py`). It refuses a
+      non-empty folder or a file, and a name with control characters. The name goes into `widget.json` JSON-escaped.
+    - Files: `widget.json` (from `widget.json.tmpl`, so the template folder is never picked up as a widget),
+      `main.js`, `style.css`, `README.md`, `LICENSE` (MIT, "Your Name"), `.gitignore` (from `gitignore`).
+    - The starter is a click counter: `ctx.storage` for the count, a `.ws-big` number, a `.ws-seg` progress bar,
+      `.ws-btn` buttons, a frame title, one number setting, a menu item, confetti every N clicks. Theme variables
+      only, plus one Night Cron touch. No loop or timer; a comment says why (every paint costs CPU). DOM writes
+      only when the value changed.
+    - The templates live in the repo, not in `widgetctl`, so they can become the "template repo" later.
+      `export-solo` doesn't bundle them; `new` from a solo runner says the template is missing.
+  - **Fix found on the way:** `widgetctl path add <relative path>` registered the path relative to the server's
+    working directory (the WidgetSystem repo), so the README's `widgetctl path add my-widget` only worked with
+    an absolute path. widgetctl now sends an absolute path (`path add` and `path remove`).
+  - **Docs:** new `docs/WRITING_WIDGETS.md` (11 sections, zero to listed, with a review checklist and a "not
+    allowed" list). New `CONTRIBUTING.md`. README "Writing a widget" is now 3 commands and a link. One line in
+    WIDGET_API.md pointing to the guide. The listing section follows WS-36 (`sha` + `version` per entry,
+    review of the diff between pinned SHAs).
+  - **Verified** on an isolated instance (port 47843, all XDG/WIDGETSYSTEM dirs in the scratchpad):
+    - `new hello-starter` in the scratchpad, then `path add hello-starter` (relative) and `add`: it renders in
+      Night Cron and Glass (snapshots checked); 13 clicks → "13", 3 of 10 segments lit. With `{"goal":4}`:
+      4 segments, and confetti fires.
+    - Hot reload (edit `main.js`): remounted (new shadow root), count kept (3 → 3).
+    - Idle paints (`WIDGETSYSTEM_PERF_FRAMES`, only the starter on the desktop): **0** in 30 s, 3 times (Glass x2,
+      Night Cron). One click = 1 paint. One earlier 30 s Glass window, right after a theme switch with the
+      widget mounted, counted 30 paints; it didn't repeat in the next 4 windows (with and without the widget),
+      so it was most likely the theme switch settling or the real mouse over the layer.
+    - `export-solo` on a copy, then `./run.sh --port 47844` with a scratch HOME: started, 1 instance, a click
+      counts, `./run.sh stop` stops it.
+    - Tests: 4 new in `tests/test_widgetctl.py` (files and loader check with `registry.load_manifest`,
+      placeholders filled in, no loop APIs in `main.js`; default dir and name; bad ids, non-empty folder, file,
+      multi-line name; relative `path add`). Whole suite `python3 -m unittest discover -s tests`: 26 OK (the
+      unclosed-socket ResourceWarning is there on HEAD too).
+  - **Open:**
+    - `docs/NAVIGATOR.md` "Publishing a widget" still describes today's unpinned flow (users get the default
+      branch). WS-36 should update it and the Navigator. Until then the guide describes the pinned process
+      before the code enforces it.
+    - Not done: a separate template repo on GitHub (needs the user's account).
+- **Review + QA (2026-12-01, on a frozen copy of the WS-37 tree; isolated instance, port 47870, solo on 47871, scratch HOME):**
+  - **Review: no High or Medium findings. Lows (none blocks):**
+    1. `widgetctl new` accepts an id with a trailing newline (`ID_RE` ends in `$`, which matches before a final `\n`;
+       the registry loader accepts it too). Use `fullmatch` in `new` (and ideally in `ID_RE`'s users).
+    2. The name check (`ord(c) < 32`) lets U+2028/U+2029 through. The name goes into the `//` header comment of
+       `main.js`, and JavaScript treats U+2028 as a line end: `--name $'a\u2028b'` gives a `main.js` that fails with a
+       SyntaxError (`node --check` confirmed). Refuse all of `str.splitlines()`'s line breaks, or leave the name out
+       of the comment.
+    3. An id equal to a built-in (`clock`, `sysmon`, `pet`, `fsck`) is accepted, but the scanner lets built-ins win ("first
+       path wins"), so the new widget silently never shows up. Refuse built-in ids in `new` or say so in the guide.
+    4. Paint-cost wording in the guide (section 7) and the `main.js` header comment: "each paint costs about 1 % of a core"
+       is per paint **per second** (PERFORMANCE.md: about 0.9 % of a core per paint/s). "60 times a second costs about
+       45 %" is right only with the 50 paints/s rate limit, and WIDGET_API.md says "about 25 %" for one 60 fps animation.
+       Say "each paint per second", and use one figure.
+    5. Guide section 2: "Edit any file and save: ... remounts". The watcher ignores `.md`/`.txt`/`.log` files and the `docs`,
+       `tracker`, `test(s)`, `solo` folders (confirmed: editing README.md does not remount).
+    6. `main.js` comment "for window-wide events use ctx.on()": `ctx.on` is for ctx events (`settings`, `resize`, `key`,
+       `pointer`...), not DOM events on `window`. Reword.
+    7. `path remove <relative>` now resolves against the caller's folder, like `add`. An entry that an older widgetctl
+       registered as a wrong path (repo folder + the relative name) can no longer be removed by that relative name from
+       elsewhere; use the absolute path or the Navigator. Harmless; absolute paths and `~` behave as before.
+    8. `export-solo` prints "exported runner  to ..." (empty revision) when the checkout isn't a git repo.
+  - **Review: checked and fine.** `new`: id validation (`ID_RE`, usage errors, `a_b`, `-x`, empty), refuses a non-empty
+    folder and a file, accepts an empty folder, a name with quotes/backslashes/non-ASCII is JSON-escaped correctly in
+    `widget.json` (round-trips), files are 0664 under the umask (no exec bits), output shows copy-paste steps with
+    `shlex` quoting. `path add` fix is right: the server resolves paths against its own cwd (the repo), so sending
+    an absolute path is the only correct form; absolute paths and duplicates (`./x`, absolute, `../work/x`) all
+    collapse to one entry. The starter uses `ctx` exactly as WIDGET_API.md documents (storage, settings event,
+    menu.add, particles.burst), has no loop or timer, writes the DOM only on change, and uses theme variables plus
+    one Night Cron touch; 48 lines of JS, readable. `templates/starter` is not scanned as a widget (no
+    `widget.json` in it; scanning the repo root finds only `widgets/*`). Anchors in the guide and README resolve;
+    every command, ctx member, variable, kit class, menu label, file name and path in the three docs exists; no
+    home or scratchpad paths, no personal data (LICENSE "Your Name", index example author "you"), no secrets.
+  - **WS-36 coupling (expected, not a defect):** guide section 11 says the Navigator installs the pinned `sha` and Update
+    moves only to a newer index entry. Today `_clean_entry` silently drops `sha`/`version`, `nav.install` clones the
+    default branch, and NAVIGATOR.md "Publishing a widget" still says users get the default branch. If WS-36 names the
+    fields differently (`commit`, `rev`...), or doesn't require `version`, or keeps unpinned entries for some widgets,
+    update the section 11 example JSON and bullets, the checklist ("installs from the pinned commit") and CONTRIBUTING's
+    last line ("pins a commit") in the same ticket. Don't publish the guide link in the post before WS-36 lands.
+  - **QA, following the guide literally (scratch dir):** `new my-widget` (from the guide's commands), `path add my-widget`
+    (RELATIVE, from the folder that contains it) registered the absolute path; `add` worked; `path remove` + `path add`
+    with `my-widget`, `./my-widget`, absolute and `../work/my-widget`: one entry. Click via `eval` per the guide's
+    `[data-id=<id>] .ws-content` recipe: 13 clicks, "13", 3 of 10 segments; confetti at 10. One click = **1 paint**.
+    Hot reload (edit `main.js`): new shadow root, count kept (14 to 14), "[reload] my-widget" in the log. Settings
+    dialog (menu: Reset counter, Settings..., Reload widget, Remove all present): goal 4 gives 4 segments, 14 % 4 = 2 lit,
+    no remount; the count and the goal survived `widgetctl stop` + `start`. Storage file `i-<id>.json` holds `{"count": 14}`.
+    `url`, `send`, `snapshot`, `eval`, `log -n` behave as described; `devtools` not run (opens a window). The perf recipe's
+    `WIDGETSYSTEM_PERF_FRAMES=... widgetctl start` works (env reaches the background host).
+  - **Screenshots** (`widgetctl snapshot`, both themes, 1854x1048 layer): Night Cron: red header "MY WIDGET", glowing mono
+    number, cyan segments, cyan primary button + outlined Reset, cut corners: right. Glass: frosted card over the wallpaper,
+    dark readable text, blue segments and primary button, rounded: right. No clipping or overflow.
+  - **export-solo + run.sh** (scratch HOME, port 47871): `new solo-w`, `export-solo solo-w`, `./run.sh --port 47871`
+    started; click x3 counts 3; `./run.sh theme glass` OK; stop, start again: still 3 (data in the scratch HOME's
+    `.local/share/widgetsystem-solo/solo-w/`); `./run.sh stop` stops it, a second stop says "not running", rc 0. `new` run from
+    the bundled `solo/bin/widgetctl` says the template is missing (as the dev notes say).
+  - **Idle paints** (`WIDGETSYSTEM_PERF_FRAMES`, only the starter on the desktop, no mouse over the layer by me):
+    Night Cron: 0 paints in 3x30 s right after a switch (settled 12 s), then **0 in 480 s**. Glass: 0 in the first two 30 s
+    windows after a switch, then a **28-paint burst** (within one 2 s sample) in the third (about 100 s after the switch);
+    in the next 600 s Glass run **19 paints** in two bursts (3 at 85 s, 16 at 247 s); a further 600 s Glass run with a DOM
+    mutation/pointer/animation logger and a gsettings poll: **0**. So not tied to the theme switch itself (the bursts came
+    1.5 to 4 minutes later), only seen in Glass (0 in 8 min of Night Cron), 3 bursts of 3, 16 and 28 paints in about 20 min of
+    Glass, none in the last 10 min. Not caused by wallpaper or colour-scheme changes (gsettings and the wallpaper file's
+    mtime did not change), not by widget code (no timers, no DOM writes; the logger saw no mutations while the second
+    Glass run was clean). The user's real mouse over the layer, or something
+    on the desktop, is the most likely source; the logger was only installed for the last (clean) run, so it is not
+    proven. Not a WS-37 defect; if it matters, a longer Glass run with the logger on and a pointer trace would settle it.
+  - **Tests:** `python3 -m unittest discover -s tests` in the snapshot: 26 OK (5.8 s; the unclosed-socket ResourceWarning
+    is the known one).
+- **History:**
+  - 2026-12-01 · Dev · In Review · `widgetctl new` + templates/starter, WRITING_WIDGETS.md, CONTRIBUTING.md, README section; relative `path add` fixed; 4 tests
+  - 2026-12-01 · Review · Ready for QA · no High/Medium; 8 Lows (id trailing newline, U+2028 in --name, built-in ids shadow, paint-cost wording, hot-reload "any file", ctx.on comment, path remove legacy, empty rev)
+  - 2026-12-01 · QA · Accepted · guide followed literally: new, relative path add, add, hot reload (count kept), settings, storage across restart, both themes, export-solo + run.sh; 26 tests OK; idle 0 paints in Night Cron (480 s), Glass shows rare 3 to 28-paint bursts (not reproduced on demand, not theme-switch or widget related); docs describe WS-36 pins before the code enforces them (WS-36 to update the guide, NAVIGATOR.md, CONTRIBUTING)
 
 ## WS-38 · Idea (future): sandbox third-party widgets
 - **Type:** Security · **Severity:** — · **Status:** Open (idea) · **Reporter:** PM (2026-11-30)

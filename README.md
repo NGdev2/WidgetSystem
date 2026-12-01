@@ -34,7 +34,7 @@ and get patched up by a grumpy repair daemon. Every widget is a small HTML/CSS/J
 |---|---|
 | **[CyberTasks](https://github.com/NGdev2/CyberTasks)** | Daily Jobs + Week Plan with routines (every day, days of the week, day of the month, yearly, one date), streaks and carry-over |
 | clock, system monitor | built in |
-| yours | see [docs/WIDGET_API.md](docs/WIDGET_API.md) |
+| yours | `widgetctl new`, see [docs/WRITING_WIDGETS.md](docs/WRITING_WIDGETS.md) |
 
 ![CyberTasks: tick the day's jobs, then the 7-day schedule](docs/media/cybertasks.gif)
 
@@ -67,27 +67,22 @@ back within reach, and they return to their old spot when the bigger screen does
   too), edit the layout, switch themes, hide all widgets.
 - **Right-click a widget** for its menu. **Drag any empty spot** of a widget to move it (or Ctrl+drag
   anywhere on it). **Esc** leaves edit mode or full screen.
-- **`widgetctl`**: `list · add <widget>[:variant] · install <id> · theme <id> · send <target> <json> · edit · snapshot out.png · log`
+- **`widgetctl`**: `list · add <widget>[:variant] · install <id> · theme <id> · send <target> <json> · edit · snapshot out.png · log · new <id>`
 
 ![✦ → Navigator → install DeskSprite](docs/media/navigator.gif)
 
 ## Writing a widget
 
-```
-my-widget/widget.json   {"id": "hello", "name": "Hello", "size": {"w": 220, "h": 120}}
-my-widget/main.js       export function mount(ctx) { ctx.root.innerHTML = '<div class="ws-big">Hello</div>' }
+```bash
+widgetctl new my-widget         # a working starter: widget.json, main.js, style.css, README, LICENSE
+widgetctl path add my-widget    # register the folder, then
+widgetctl add my-widget         # put it on the desktop; save any file to hot-reload
 ```
 
-`widgetctl path add my-widget && widgetctl add hello`, then save to hot-reload. The `ctx` API gives
-you:
-- frames, storage and settings dialogs
-- theme variables and kit parts that look right in every theme
-- speech bubbles, particles, and free-roaming overlay elements
-- layers, tickets (work orders other widgets can fix), and the actors registry
-- system stats and messaging
-
-Full reference: **[docs/WIDGET_API.md](docs/WIDGET_API.md)**. Publish a widget:
-[docs/NAVIGATOR.md](docs/NAVIGATOR.md). Ship it standalone: `widgetctl export-solo my-widget`.
+**[docs/WRITING_WIDGETS.md](docs/WRITING_WIDGETS.md)** goes from there to a widget in the Navigator:
+debugging, theme variables and kit parts, storage, performance rules, permissions, standalone mode
+(`widgetctl export-solo`), and how to get listed. The full API: [docs/WIDGET_API.md](docs/WIDGET_API.md).
+Contributing to WidgetSystem itself: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How it works
 
@@ -102,6 +97,7 @@ python3 -m widgetsystem
 shell/            the web runtime: frames, themes, layers (back · sheet · front), tickets, effects
 themes/           night-cron, glass
 widgets/          clock, sysmon, pet (Mochi), fsck
+templates/starter the starter widget `widgetctl new` copies
 ```
 
 The web runtime doesn't know which platform it runs on, so the same shell runs in a normal

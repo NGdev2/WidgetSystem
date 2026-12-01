@@ -1,0 +1,8 @@
+/* Theme variables (--ws-*) come from the active theme (Night Cron or Glass), so this looks right in both. */
+.starter { height: 100%; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
+.count { color: var(--ws-fg-strong); font-variant-numeric: tabular-nums; line-height: 1; }
+.row { display: flex; gap: 8px; }
+.row .ws-btn { flex: 1; }
+
+/* A theme touch: in Night Cron the number glows and uses the mono font. */
+.ws-root[data-theme="night-cron"] .count { font-family: var(--ws-font-mono); text-shadow: 0 0 14px var(--ws-glow); }

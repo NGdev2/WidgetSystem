@@ -4,6 +4,8 @@ This is the contract between **WidgetSystem** (the host) and **widgets** (DeskSp
 CyberTasks, anything else). If you need something that is not here, open an issue at
 [NGdev2/WidgetSystem](https://github.com/NGdev2/WidgetSystem/issues).
 
+New to widgets? Start with [WRITING_WIDGETS.md](WRITING_WIDGETS.md) and `widgetctl new <id>`.
+
 ## 1. What a widget is
 
 A widget is a folder with a `widget.json` manifest and an ES module entry file.

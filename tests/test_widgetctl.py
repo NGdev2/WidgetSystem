@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """WS-33/35: `widgetctl start/stop` and the exported `run.sh` report what happened: "started <id> on port N",
 "already running on port N", "failed to start, see <log>" (exit 1), "<id> is not running" (exit 0).
+WS-37: `widgetctl new` writes a starter widget that the runtime's manifest loader accepts.
 Runs headless with a throw-away HOME and XDG dirs, on free ports, then stops everything.
 
     python3 tests/test_widgetctl.py
@@ -20,6 +21,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 CTL = REPO / "bin" / "widgetctl"
+sys.path.insert(0, str(REPO))
+from widgetsystem.registry import load_manifest  # noqa: E402  (the loader the runtime and the Navigator use)
+
+STARTER_FILES = {"widget.json", "main.js", "style.css", "README.md", "LICENSE", ".gitignore"}
 
 
 def free_port():
@@ -145,6 +150,59 @@ class Widgetctl(unittest.TestCase):
         self.assertEqual(run("stop"), (0, "qa-ctl is not running"))
         log = self.tmp / "home/.local/share/widgetsystem-solo/qa-ctl/widgetsystem/widgetsystem.log"
         self.assertIn(f"serving on http://127.0.0.1:{port}/", log.read_text())
+
+    def test_new_creates_a_starter_the_loader_accepts(self):
+        wdir = self.tmp / "w" / "my-thing"
+        code, out = self.ctl("new", "my-thing", str(wdir), "--name", 'My "Thing"')
+        self.assertEqual(code, 0, out)
+        self.assertEqual({p.name for p in wdir.iterdir()}, STARTER_FILES)
+        for step in (f"path add {wdir}", "add my-thing", f"export-solo {wdir}"):
+            self.assertIn(step, out)
+        m = load_manifest(wdir / "widget.json")
+        self.assertEqual((m["id"], m["name"], m["styles"]), ("my-thing", 'My "Thing"', ["style.css"]))
+        self.assertTrue((wdir / m["entry"]).is_file())
+        for f in STARTER_FILES:
+            self.assertNotIn("{{", (wdir / f).read_text(), f)       # every placeholder filled in
+        self.assertIn("Your Name", (wdir / "LICENSE").read_text())
+        js = (wdir / "main.js").read_text()
+        self.assertIn("export function mount(ctx)", js)
+        for loop in ("ctx.raf(", "ctx.every(", "requestAnimationFrame", "setInterval"):
+            self.assertNotIn(loop, js)                              # paints only on events
+
+    def test_new_default_dir_and_name(self):
+        code, out = self.run_cmd(sys.executable, str(CTL), "new", "hello-2", cwd=self.tmp)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(load_manifest(self.tmp / "hello-2" / "widget.json")["name"], "Hello 2")
+
+    def test_new_rejects_bad_ids_and_non_empty_dirs(self):
+        for bad in ("Hello", "-x", "a_b", "a b", "a.b", ""):
+            code, out = self.run_cmd(sys.executable, str(CTL), "new", bad, cwd=self.tmp)
+            self.assertEqual(code, 1, bad)
+            self.assertRegex(out, "invalid widget id|usage")
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["cache", "config", "data", "home", "run"])
+        full = self.tmp / "full"
+        full.mkdir()
+        (full / "keep.txt").write_text("mine")
+        code, out = self.ctl("new", "ok-id", str(full))
+        self.assertEqual(code, 1)
+        self.assertIn("not empty", out)
+        self.assertEqual([p.name for p in full.iterdir()], ["keep.txt"])
+        (self.tmp / "file").write_text("")
+        self.assertEqual(self.ctl("new", "ok-id", str(self.tmp / "file"))[0], 1)    # a file, not a folder
+        (self.tmp / "empty").mkdir()
+        self.assertEqual(self.ctl("new", "ok-id", str(self.tmp / "empty"))[0], 0)   # an empty folder is fine
+        self.assertEqual(self.ctl("new", "ok-id", str(self.tmp / "x"), "--name", "two\nlines")[0], 1)
+        self.assertFalse((self.tmp / "x").exists())
+
+    def test_path_add_relative_to_the_callers_folder(self):
+        self.assertEqual(self.ctl("new", "rel-w", str(self.tmp / "proj" / "rel-w"))[0], 0)
+        self.addCleanup(self.ctl, "stop")
+        self.assertEqual(self.ctl("start", "--headless", "--port", str(free_port()))[0], 0)
+        code, out = self.run_cmd(sys.executable, str(CTL), "path", "add", "rel-w", cwd=self.tmp / "proj")
+        self.assertEqual(code, 0, out)
+        r = json.loads(out)
+        self.assertIn(str((self.tmp / "proj" / "rel-w").resolve()), r["widgetPaths"])
+        self.assertIn("rel-w", r["found"])
 
 
 if __name__ == "__main__":
