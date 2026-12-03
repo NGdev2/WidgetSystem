@@ -1,4 +1,4 @@
-# Widget API (v1)
+# Widget API (v2.1)
 
 This is the contract between **WidgetSystem** (the host) and **widgets** (DeskSprite,
 CyberTasks, anything else). If you need something that is not here, open an issue at
@@ -169,6 +169,7 @@ reach are brought back on screen (and return to their spot when the bigger scree
 | `shared` | `{key}`: another instance of this widget wrote `ctx.shared[key]`. Re-read and re-render |
 | `editmode` | `{on}` |
 | `visibility` | `{visible}` (when the user uses "Hide widgets"). While hidden, the layers are taken out of rendering: your DOM writes cost nothing, `ctx.raf` loops are paused, layout reads (`getBoundingClientRect`) return zeros, you get no `resize` events, and `ctx.desktop.actors()` reports where actors were. Timers keep running, so skip work you don't need |
+| `actor-poke` | `{actor, kind, data, from: {id, widget, actor}}`: another widget's creature poked one of your actors (see *Actor pokes* below). `data` comes from another widget: treat it as untrusted input |
 | `pointer` | `{x, y}`: the **global** mouse position in window coordinates, about 30 Hz, even where the layer is click-through. Tracking runs only while at least one widget listens |
 | `key` | `{key, code, type: 'keydown'\|'keyup', repeat, inInput, ctrl, shift, alt}`, only for the **focused** widget: the one the user last clicked (its frame or one of its overlay elements), the expanded widget, or one that called `ctx.host.focus()`. `inInput` is true while the user types in an input; ignore those events for game controls |
 
@@ -234,7 +235,7 @@ looks right in every theme.
 | `ctx.desktop.size()` | `{w, h}` of the widget layer |
 | `ctx.desktop.widgets()` | `[{id, widget, rect:{x,y,w,h}, expanded}]` for standing on or avoiding other widgets |
 
-### Layers, sheets, tickets & actors (API v2)
+### Layers, sheets, tickets & actors (API v2; pokes v2.1)
 **Layers.** Overlay elements live in one of two layers:
 - `back` (the default): behind an expanded widget
 - `front`: above it
@@ -253,6 +254,7 @@ floating on top.
 | `ctx.particles.burst({layer})` | default `'front'` |
 | `ctx.desktop.sheet()` | `null` or `{id, widget, rect, tearable, protect:[rects], maxTears, tears:[ticket]}` |
 | `ctx.desktop.actors()` | `[{id, instance, widget, role, name, kind, state, layer, rect}]` |
+| `ctx.desktop.poke(actorId, {kind, ...data})` | act on another widget's actor (below). Returns `{ok: true, kind, data}` or `{rejected}` |
 | `ctx.frame.setTearable(bool)` / `ctx.frame.protect([{x,y,w,h}])` | for widgets that expand: opt out of tears, or protect areas (content coordinates), e.g. your controls |
 
 **Tickets** are small work orders. Any widget files them, and any widget can fix them.
@@ -287,6 +289,22 @@ The host files `error` tickets itself when a widget fails to mount or throws (de
 Every tear expires after 90 s, and the host mends it in three steps. Hovering a hole for
 1.2 s, or clicking it, makes it urgent: it heals within about 2.5 s unless someone repairs it.
 Collapsing the sheet clears all tears. Users can switch tears off in the ✦ menu.
+
+**Actor pokes (v2.1).** One creature can act on another: `ctx.desktop.poke(actorId, {kind, ...data})`. Only the
+widget that owns the actor gets the event `actor-poke` `{actor, kind, data, from: {id, widget, actor}}`, where
+`from.actor` is the poker's first actor (`{id, name, role, kind, layer, rect}`, or `null`) so you can face it. The
+owner decides what happens and may ignore it.
+- Kinds: `freeze` (`{ms}`), `pet`, `greet`, `tease`, `tag`. Any other kind matching `[a-z][a-z0-9-]{0,23}` is
+  delivered as is, so widgets can agree on their own (e.g. `gift`). `data` must be a plain JSON object, at most
+  1 KB as UTF-8 (`{rejected: 'data'}` or `'too-big'` otherwise). It comes from another widget: check its fields.
+- `freeze.ms` is clamped to 300–8000 (default 3000); `data.ms` in the result and the event is the clamped value. A
+  target can't be frozen again until 20 s after its last freeze ends.
+- Rate limit per pair (your instance → one actor): at least 2 s apart, at most 6 per minute.
+- `rejected` is `'unknown'` (no such actor), `'self'` (your own actor), `'kind'`, `'too-big'`, `'hidden'` (widgets
+  are hidden), `'offscreen'` (outside the window, or a back-layer actor covered by a sheet, unless it shows through
+  a tear) or `'rate'`.
+- Keep reactions cheap and rare: a line, a face, a short move. A freeze should pause your creature without
+  dropping its work (renew a ticket claim with `claim()` if it would otherwise lapse).
 
 ### Messaging
 - `ctx.send(target, data)` sends to a target that is an instance id, a widget id (all its

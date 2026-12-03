@@ -6,6 +6,7 @@ import { blurredWallpaper } from './lib/glass.js';
 import * as ui from './lib/ui.js';
 import { micro } from './lib/micro.js';
 import { createTickets } from './lib/sheet.js';
+import { createPokes } from './lib/pokes.js';
 import { openNavigator, refreshNavigator } from './lib/navigator.js';
 
 const $ = (s) => document.querySelector(s);
@@ -720,6 +721,8 @@ function makeCtx(inst) {
         return true;
       },
       actors: actorsList,
+      // WS-39: act on another widget's creature; its widget gets an `actor-poke` event and decides what happens.
+      poke: (actorId, spec) => pokes.poke({ id: inst.id, widget: m.id, inst }, actorId, spec),
       tickets: {
         file: (spec) => tickets.file(inst, spec),
         update: (id, patch) => tickets.update(inst, id, patch),
@@ -768,22 +771,46 @@ addEventListener('pointermove', (e) => { setPointer(e.clientX, e.clientY); ticke
 addEventListener('pointerdown', (e) => tickets.notePointer(e.clientX, e.clientY, true), true);
 addEventListener('keydown', () => tickets.noteKey(), true);
 
+function actorInfo(i, el) {
+  // While hidden the layers are out of rendering (no layout): report where the actor was (WS-4).
+  if (!document.body.classList.contains('ws-asleep')) {
+    const r = el.getBoundingClientRect();
+    el.wsRect = { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+  }
+  return { id: el.dataset.actor, instance: i.id, widget: i.manifest.id, ...el.actor, layer: el.dataset.layer,
+    rect: el.wsRect || { x: 0, y: 0, w: 0, h: 0 } };
+}
 function actorsList() {
   const out = [];
-  for (const i of S.instances.values()) {
-    for (const el of i.actors) {
-      if (!el.isConnected) continue;
-      // While hidden the layers are out of rendering (no layout): report where the actor was (WS-4).
-      if (!document.body.classList.contains('ws-asleep')) {
-        const r = el.getBoundingClientRect();
-        el.wsRect = { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
-      }
-      out.push({ id: el.dataset.actor, instance: i.id, widget: i.manifest.id, ...el.actor, layer: el.dataset.layer,
-        rect: el.wsRect || { x: 0, y: 0, w: 0, h: 0 } });
-    }
-  }
+  for (const i of S.instances.values()) for (const el of i.actors) if (el.isConnected) out.push(actorInfo(i, el));
   return out;
 }
+
+// ---------------------------------------------------------------- actor pokes (WS-39; rules in lib/pokes.js)
+const pokes = createPokes({
+  find(id) {
+    for (const i of S.instances.values()) {
+      if (!i.mounted) continue;
+      for (const el of i.actors) if (el.isConnected && el.dataset.actor === id) return { owner: i, el };
+    }
+    return null;
+  },
+  hidden: () => S.hidden,
+  // On screen: inside the window, and not a back-layer actor covered by the sheet (unless it shows through a tear).
+  visible({ owner, el }) {
+    const a = actorInfo(owner, el), r = a.rect;
+    if (r.w <= 0 || r.h <= 0 || r.x + r.w <= 0 || r.y + r.h <= 0 || r.x >= innerWidth || r.y >= innerHeight) return false;
+    const sheet = a.layer === 'back' ? tickets.sheetInfo() : null;
+    return !sheet || sheet.tears.some((t) => tickets.inPolygon(r.x + r.w / 2, r.y + r.h / 2, t.points));
+  },
+  deliver: (owner, payload) => owner.emit('actor-poke', payload),
+  fromActor({ inst }) {
+    const el = [...inst.actors].find((e) => e.isConnected);
+    if (!el) return null;
+    const { id, name, role, kind, layer, rect } = actorInfo(inst, el);
+    return { id, name, role, kind, layer, rect };
+  },
+});
 
 function focusInstance(inst) { S.focused = inst?.id ?? null; }
 

@@ -3872,7 +3872,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   the registry to many authors.
 
 ## WS-39 · Creatures can act on each other: actor pokes
-- **Type:** Feature (API) · **Severity:** Medium · **Status:** Open · **Reporter:** PM (user request, 2026-12-01; for DS-22, DS-23)
+- **Type:** Feature (API) · **Severity:** Medium · **Status:** Accepted · **Reporter:** PM (user request, 2026-12-01; for DS-22, DS-23)
 - **Today:** `ctx.desktop.actors()` lists other widgets' creatures read-only. Nothing lets one creature affect
   another, so Orange can't freeze fsck or pet Mochi.
 - **Plan:** `ctx.desktop.poke(actorId, {kind, ...data})` → `{ok}` or `{rejected}`; the owner widget gets an
@@ -3881,8 +3881,125 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   pokes while hidden. Document in WIDGET_API.md (API v2.1).
 - **Acceptance:** unit/QA test: a poke reaches only the target's widget, rate limits hold, unknown kinds are
   delivered (widgets may extend them) but `freeze` longer than the cap is clamped.
+- **Design (Dev, 2026-12-01; covers WS-39, WS-40, DS-22, DS-23):**
+  - **API.** `ctx.desktop.poke(actorId, {kind, ...data})` → `{ok: true, kind, data}` (data as delivered, e.g. the
+    clamped `ms`) or `{rejected: 'unknown' | 'self' | 'kind' | 'hidden' | 'offscreen' | 'rate' | 'too-big'}`. Only the
+    widget that owns the actor gets `actor-poke` `{actor, kind, data, from: {id, widget, actor}}` (`from.actor`: the
+    poker's first actor, `{id, name, role, kind, layer, rect}` or null, so the target can face it). `kind` matches
+    `[a-z][a-z0-9-]{0,23}`; known kinds `freeze`, `pet`, `greet`, `tease`, `tag`, unknown ones are delivered as is.
+    Data is JSON, ≤ 1 KB. The rules live in a pure module (`shell/lib/pokes.js`) so they are unit-tested with node.
+  - **Host caps.** Per pair (poking instance → target actor): ≥ 2 s apart and ≤ 6 per minute. `freeze.ms` is clamped
+    to 300–8000 (default 3000), and a target can't be frozen again until 20 s after its last freeze ends (so at most
+    ~30 % of the time). No pokes while widgets are hidden; the target must be on screen (rect inside the window, not a
+    back-layer actor covered by a sheet unless it shows through a tear); no self-pokes.
+  - **fsck (WS-40).** Repair start = max(`repairDelay`, sample): 20 % 0–4 s, 55 % 10–20 s, 25 % 20–50 s, hard cap 55 s
+    after the tear opened (repair ≈ travel 2–6 s + work 3.5 s, waits and defences ≤ 20 s more, so it ends well inside
+    the 90 s TTL). Travel: roll on the same surface under ~240 px; a desk-lamp hop (anticipation crouch, stretch on
+    take-off, lean along the arc, squash on landing, overshoot, settle; arms trail) for gaps up to ~420 px across and
+    ~260 px up; a spring hop (a coil pops out under the wheel, 1–3 bouncing arcs, retracts on landing) beyond that.
+    With a sheet open it enters the front layer from the nearer screen edge and hops up to the hole. The CRT reboot
+    stays for 8 % of trips, and as the fallback (hidden, carried, > 760 px up). `actor-poke freeze`: iced look, `T`
+    STAT, shiver bursts and log lines; jobs pause (waits stretch, the claim is renewed), thaws, grumbles, resumes; a
+    click cracks the ice early. pet/greet/tease/tag get a line and a face, rate limited by its talk limiter.
+  - **Mochi (DS-23, WS side).** `actor-poke`: pet → hearts, squash, "purr"; greet → hop + reply, sometimes a greet
+    back; tag → hops away, then tags back once; tease → turns away; freeze → 1.5 s shiver; `gift` → nom. On its
+    existing 4 s timer, when Orange is awake within ~220 px on its layer: at most once per 3 min, 25 % per tick, it
+    greets or tags him (walks to 50 px beside him, never onto him).
+  - **DeskSprite (DS-22/DS-23).** Orange's hitbox registers as actor `{role: 'creature', name, kind: 'stickman'}`; its
+    `state` (the act, or `sleep`/`fight`) is updated from his existing 1 s timer. After tearing in he chains a *hole
+    show* (15–50 s of beats: sit and dangle, wave, peek, 20 % nap). When fsck claims his tear and arrives, he defends
+    on 45 % of repairs: freeze 50 % (wind-up, frost beam, `freeze` 4–6 s), shoo 25 % (`tease {defence:'shoo'}`, fsck
+    backs off 2–3 s), argue 25 % (stands in the hole, a two-line exchange); never two defended repairs in a row, never
+    the same defence twice in a row, none when the tear is older than 55 s or urgent. Moments: a social act (greet,
+    pet, tag/chase, cookie gift to Mochi; wave at or tease fsck) at weight 3 with a shared 2 min cooldown, only when
+    the other creature is awake, on his layer and within 600 px; incoming pokes get a reply (wave back, tag back,
+    taunt, a short ice stun). fsck scans him on ≤ 35 % of patrols ("PID orange: suspicious").
+  - **Paint budget.** No new timers or loops. Pokes are events. fsck's hops run on its existing 30 fps loop that only
+    runs while it moves (a hop ≈ 1 s of frames, shorter than the roll it replaces); the freeze shiver paints in 8 fps
+    bursts only while frozen. Mochi reuses its move loop; Orange's actor state is a plain object write (no DOM); his
+    show, defences and moments are acts in his existing chill loop (sitting still skips frames as today).
+- **Dev notes (2026-12-01): built as designed; In Review.**
+  - **Changed:**
+    - `shell/lib/pokes.js` (new, 66 lines): the rules, pure (no DOM): kind check, JSON ≤ 1 KB, self/unknown/hidden/
+      offscreen rejections, per-pair limit (2 s gap, 6/min), freeze clamp 300–8000 ms (default 3000) and the 20 s
+      re-freeze cooldown per target. Constants exported as `POKE`, `KNOWN_KINDS`.
+    - `shell/runtime.js:9` import; `:724` `ctx.desktop.poke(actorId, spec)`; `:774` `actorInfo()` (factored out of
+      `actorsList()`, same output); `:790` the host side: `find` (mounted instances' connected actors), `hidden`
+      (`S.hidden`), `visible` (rect inside the window; a back-layer actor under an open sheet only when its centre is
+      inside a tear polygon), `deliver` (`owner.emit('actor-poke', …)`, only to the owner), `fromActor` (the poker's
+      first actor).
+    - `docs/WIDGET_API.md`: version line `v2.1`, the section title, a table row and an "Actor pokes (v2.1)" paragraph
+      in the actors section. Nothing else in the file touched (the WS-37 line at the top is untouched).
+    - `tests/test_pokes.py` (new): 7 tests. The module is run in node with a fake clock (copied to a temp dir as
+      `.mjs`; skipped without node): routing (one delivery, to the owner only, payload incl. `from.actor`), unknown
+      kinds delivered, every rejection (`unknown`, `self`, `kind`×3, `too-big` incl. a cyclic object, `offscreen`,
+      `hidden`, 0 deliveries), the pair rate limit sequence (gap, other target, other poker, 6/min, recovery after a
+      minute), the freeze clamp (60000→8000, 10→300, missing/NaN→3000) and the cooldown (rejected while frozen and
+      19 s after the thaw, accepted at 20 s), the documented constants, and the runtime wiring.
+  - **Verified:** `python3 -m unittest discover -s tests`: 45 tests OK (38 before + 7). Live, isolated instance
+    (port 47841, Mochi, fsck, DeskSprite, CyberTasks): a DeskSprite `greet` to fsck reached only fsck (`from.actor`
+    null: Orange registers with DS-23); a second poke 0 s later → `rate`; `high-five` to Mochi delivered as is;
+    Mochi's `freeze {ms: 99999}` to fsck → delivered with `ms: 8000`, `from.actor` = Mochi; Mochi poking itself →
+    `self`; Mochi with CyberTasks expanded → `offscreen`; widgets hidden → `hidden`; shown again → ok.
+  - **Perf:** no timer, loop or DOM write added; a poke costs one `getBoundingClientRect` per call (only when a
+    widget pokes). Idle and scene A/B are in the WS-40 / DS-22 / DS-23 notes (measured with the whole batch).
+- **Review + QA (2026-12-03, frozen copy HEAD 959b50e + the WS-39 files; isolated instance, port 47871, data in scratchpad/qa39):**
+  - **Review: no High or Medium findings.**
+    - **Routing is right.** `deliver` emits `actor-poke` on the owner instance only; `from` is built by the host (`id`, manifest
+      `widget`, first actor), is not forgeable by the poker, and doesn't leak the instance object (`inst` absent: verified live).
+      `Instance.emit` wraps each handler in try/catch, so a hostile payload can't throw into the poker.
+    - **Rules read and probed in node.** Kind regex (24 chars ok, 25 refused, uppercase/empty/leading digit refused), data from
+      `JSON.parse(JSON.stringify(rest))` (cycles and BigInt become `too-big`), `__proto__` in data stays an own property (no
+      global pollution), pair limit counted only on success (a refused poke consumes no slot), freeze cooldown checked before
+      anything is recorded, `hidden` first, `unknown` before `kind`.
+    - **Per-pair state is bounded.** Keys exist only for real targets; `prune` runs at 256 pairs and drops idle ones: 2,000 distinct
+      targets in one minute = 6 MB, 20,000 = 19 MB, and 10 minutes later one poke clears them. (CPU: see Low 5.)
+    - **Abuse in the trusted-widget model.** A poke is a message: the target decides what it means, so a hostile widget can't
+      freeze or move anything that doesn't implement it. Spam is capped per (poker instance, target actor) at 6 per minute, and
+      freezes per target at one per (ms + 20 s), across all pokers. Every installed widget already has full page access, so
+      this adds no new power; the real risk is a target trusting `data` (Low 1 and 3).
+  - **Lows (none blocks):**
+    1. `data` is not forced to be a plain object: a spec with a `toJSON` can make it `null`, an array or a string (verified).
+       With `kind: 'freeze'` and a string, `data.ms = ...` throws a TypeError out of `poke` (into the poker only); with `null`
+       the target's handler gets `data: null` and probably throws in its own handler (caught and logged by `emit`). Reject
+       anything that isn't a plain object after the parse. Numbers like `ms: false` or `[5]` coerce to 300 instead of the default.
+    2. "At most 1 KB" is `JSON.stringify(...).length` in UTF-16 units, not bytes: 1,024 ASCII chars pass, 1,025 fail, but 400 emoji
+       (about 1.6 KB in UTF-8) pass. Say "1024 characters of JSON" or measure bytes.
+    3. The docs don't tell target authors that `data` and `kind` come from any widget. Add one line: treat them as untrusted
+       (no `innerHTML`, copy known fields with a spread rather than `Object.assign({}, data)`, because an own `__proto__` key
+       survives the JSON round trip).
+    4. WIDGET_API.md: `actor-poke` is described only in the new paragraph, not in the "Events" table; and `'self'` is described as
+       "your own actor", but the code compares instances, so a sibling instance of the same widget can poke (probably what you
+       want; say so).
+    5. `prune` scans every entry on each accepted poke once 256 pairs are live, so thousands of live pairs make pokes slow
+       (20,000 distinct targets in one minute: 4 s in total). Only a widget with thousands of actors gets there; run the prune at
+       most every few seconds if you care. `frozenUntil` is pruned only when the pairs map is.
+  - **Docs vs code:** the constants, kinds, clamp, cooldown, rejection reasons and the `from.actor` shape in WIDGET_API.md match
+    `pokes.js` and `runtime.js` (all `rejected` values seen live). Only Lows 2 to 4.
+  - **QA** (three instances of a scaffolded test widget, `widgetctl new`, each with one actor; the widget records every
+    `actor-poke` and exposes its `ctx` on `window` for `widgetctl eval`):
+    - **Routing:** A pokes B's actor: B got 1 event (payload `actor`, `kind`, `data`, `from.id/widget`, `from.actor.id`), C and A got 0.
+    - **Pair limits:** 2.1 s pokes A to B: 6 accepted in 12 s, then every one refused (`rate`) from 14 s to 58 s, accepted again at 60 s;
+      two pokes 0 s apart: second `rate`; another target or another poker at once: ok.
+    - **Kinds:** `Freeze!`, empty, `1abc`, 25 characters, null/missing/string spec: `kind`; `high-five` delivered as is.
+    - **Self/unknown:** `self` for the poker's own actor, `unknown` for a bad id.
+    - **Freeze:** `ms: 99999` gave 8000 in the result; a second poker 0.2 s later: `rate`; 26.3 s later (cooldown ends at 28 s): `rate`;
+      29.5 s: ok and `ms: 10` gave 300; 20.8 s later: ok (default 3000 with no `ms`); `'2500'` gave 2500; `null` gave 3000. A refused freeze
+      consumed no pair slot (a `pet` right after it went through).
+    - **Visibility:** target moved fully left, right, below, `display:none`, or with its right edge at x=0: `offscreen`; half inside the
+      window: ok; restored: ok. `widgetctl toggle` (hidden): `hidden` (even for self and unknown ids); shown again: ok.
+    - **Sheet:** with a widget expanded (back-layer actors covered): `offscreen` for the other actor and for the sheet widget's own;
+      the target moved to the front layer: ok; back again: `offscreen`; with a tear polygon over the target: ok (it shows through the hole);
+      an actor outside the hole: `offscreen`; collapsed: ok.
+    - **Paints:** idle with three widgets and three actors and no pokes: **0 in 60 s** in Night Cron and **0 in 60 s** in Glass.
+      200 pokes in one tick (2 accepted, 198 refused): **0 paints**.
+    - **Tests:** `python3 -m unittest discover -s tests` in the snapshot: 33 OK (the 7 poke tests run with node).
 - **History:**
   - 2026-12-01 · PM · Open · filed for DS-22/DS-23
+  - 2026-12-01 · Dev · In Review · `ctx.desktop.poke` + `actor-poke`, rules in `shell/lib/pokes.js`, docs v2.1, 7 unit tests
+  - 2026-12-03 · Review · Ready for QA · no High/Medium; 5 Lows (data not forced to a plain object, 1 KB counted in characters, untrusted-data note missing in docs, events table and 'self' wording, prune cost at thousands of pairs)
+  - 2026-12-03 · QA · Accepted · routing to the owner only, every rule verified live (kind, 1 KB, 2 s gap and 6/min, freeze clamp and 20 s cooldown, hidden, offscreen, sheet-covered with and without a tear, self); 0 idle paints in both themes and 0 for 200 pokes; 33 tests OK
+  - 2026-12-03 · PM · Accepted · before commit fixed review Lows: `data` must be a plain object (`rejected: 'data'`), the 1 KB limit counts UTF-8 bytes, docs: `actor-poke` in the Events table + untrusted-data note; tests extended (prune cost left as Low)
 
 ## WS-40 · fsck: varied repair timing, walks and spring-jumps to the job, can be frozen
 - **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM, 2026-12-01)
