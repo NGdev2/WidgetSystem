@@ -3903,6 +3903,27 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 - **History:**
   - 2026-12-01 · PM · Open · user request (with DS-22)
 
+## WS-41 · Follow-ups from the WS-36 and WS-37 reviews (Lows)
+- **Type:** Bug / polish · **Severity:** Low · **Status:** Open · **Reporter:** Reviewer (WS-36, WS-37; filed by PM 2026-12-03)
+- **WS-37 (`widgetctl new`, guide, starter):**
+  1. Ids and sha checks use `re.match(...$)`, which accepts a trailing newline: use `fullmatch` (also in navigator.py).
+  2. `--name` with U+2028/U+2029 passes the control-character check and breaks the `//` header comment in main.js.
+  3. An id equal to a built-in (`clock`, `sysmon`, `pet`, `fsck`) is accepted but never shows up (built-ins win): refuse it.
+  4. Paint cost wording: say "per paint per second" and use one figure across the guide, the starter comment,
+     WIDGET_API.md and PERFORMANCE.md.
+  5. The guide says any saved file remounts the widget; `.md/.txt/.log` and `docs/ tracker/ tests/ solo/` don't.
+  6. The starter's comment "window-wide events use ctx.on()" is wrong (ctx.on is for ctx events).
+  7. `path remove` of a relative name no longer matches entries registered under the old relative behaviour (harmless).
+  8. `export-solo` prints an empty revision when the source isn't a git checkout.
+- **WS-36 (pinned installs):** see the WS-36 review notes for all eight; the main ones:
+  1. `WIDGETSYSTEM_INDEX_URL` accepts any urllib scheme: allow only https and file.
+  2. git runs with the user's global config (e.g. LFS filters): run install/update git with an isolated config
+     (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`) or `-c` overrides.
+  3. Offline, a stale pre-pinning cache beats the pinned local index copy: prefer the newer or pinned one.
+- **Acceptance:** each item fixed or explicitly declined in Dev notes; tests for 1–3 of each list.
+- **History:**
+  - 2026-12-03 · PM · Open · collected from the WS-36/WS-37 reviews
+
 ## Performance notes, round 1 (2026-11-25)
 
 A/B in the QA instance, 3 alternations × 10 s (hidden case 15 s), means shown as *with* vs *without*.
