@@ -2,7 +2,7 @@
 // state (face, LED, arms, wheel phase, ...) changes, never on idle frames.
 export const W = 64, H = 80;        // css px; the wheel touches the ground at (W/2, H - 2)
 
-const FACES = { idle: 'o o', strain: '> <', done: '^ ^', sad: '. .', sleep: '- -', crash: 'x x', dizzy: '@ @', look: 'o o' };
+const FACES = { idle: 'o o', strain: '> <', done: '^ ^', sad: '. .', sleep: '- -', crash: 'x x', dizzy: '@ @', look: 'o o', cold: 'O O' };
 const LED = { green: '#4dff7a', amber: '#ffb000', red: '#ff4d4d', blue: '#5aa0ff', off: '#3a3f4b' };
 
 const PAL = {
@@ -10,7 +10,7 @@ const PAL = {
   neon: { body: '#1a070b', bodyEdge: '#ff5d55', bezel: '#14060a', screen: '#071318', glyph: '#5ef6ff', hat: '#ff9a1f', brim: '#ff5d55', arm: '#ff8178', edge: '#ff5d55' },
 };
 
-/** s: {face, led, stat, arm: 'down'|'up'|'work'|'fan', wheel (0..1), skin, progress (0..1), squish, pad, flip} */
+/** s: {face, led, stat, arm: 'down'|'up'|'work'|'fan', wheel (0..1), skin, progress (0..1), squish, pad, flip, ice} */
 export function drawFsck(g, s) {
   const p = PAL[s.skin] || PAL.classic;
   g.clearRect(0, 0, W, H);
@@ -86,6 +86,7 @@ export function drawFsck(g, s) {
   g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(31, 13, 2, 7);
   g.fillStyle = LED[s.led] || LED.green;
   g.beginPath(); g.arc(41, 14.5, 2.1, 0, Math.PI * 2); g.fill();
+  if (s.ice) drawIce(g);
   g.restore();
 
   // ps STAT letter (never mirrored)
@@ -110,4 +111,19 @@ function chamferStroke(g, x, y, w, h, c, color) {
   g.moveTo(x + 0.5, y + 0.5); g.lineTo(x + w - c, y + 0.5); g.lineTo(x + w - 0.5, y + c);
   g.lineTo(x + w - 0.5, y + h - 0.5); g.lineTo(x + c, y + h - 0.5); g.lineTo(x + 0.5, y + h - c); g.closePath();
   g.strokeStyle = color; g.lineWidth = 1; g.stroke();
+}
+
+// Frozen (WS-40, an actor-poke `freeze`): a block of ice around the body, frost on the edges, icicles under the brim.
+function drawIce(g) {
+  g.save();
+  g.beginPath();
+  g.moveTo(14, 9); g.lineTo(46, 7); g.lineTo(53, 16); g.lineTo(55, 52); g.lineTo(51, 76); g.lineTo(13, 77); g.lineTo(9, 58); g.lineTo(10, 18);
+  g.closePath();
+  g.fillStyle = 'rgba(178, 226, 255, 0.42)'; g.fill();
+  g.strokeStyle = 'rgba(232, 248, 255, 0.95)'; g.lineWidth = 1.4; g.stroke();
+  g.strokeStyle = 'rgba(255, 255, 255, 0.75)'; g.lineWidth = 1.2; g.lineCap = 'round';   // glints
+  g.beginPath(); g.moveTo(15, 22); g.lineTo(21, 13); g.moveTo(15, 30); g.lineTo(18, 26); g.moveTo(47, 62); g.lineTo(51, 55); g.stroke();
+  g.fillStyle = 'rgba(232, 248, 255, 0.9)';                                                   // icicles
+  for (const [x, l] of [[19, 6], [26, 4], [37, 5], [44, 7]]) { g.beginPath(); g.moveTo(x - 1.6, 22.6); g.lineTo(x + 1.6, 22.6); g.lineTo(x, 22.6 + l); g.fill(); }
+  g.restore();
 }

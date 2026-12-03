@@ -28,6 +28,24 @@ export const LINES = {
   free: ['{name}: free placement. Bold.'],
   morning: ['Overnight: {errors} errors. Yesterday: {fixed} fixed. Uptime {uptime}.'],
   mochi: ['Mochi: 0 errors. As always.', 'Hello, Mochi. Don\'t chew the tape.'],
+  // WS-40: travel, freeze
+  reboot: ['Faster to reboot.', 'Teleporting. Don\'t tell physics.', 'Walking is for userspace.'],
+  spring: ['boing.', 'mount -o bounce', 'Spring-loaded. Like my temper.'],
+  sizeUp: ['Δy = {dy} px. Fine.', 'Calculating trajectory…', 'Up there. Of course it\'s up there.', 'Measure twice, jump once.'],
+  frozen: ['kernel: fsck: frozen (thermal event)', 'SIGSTOP… brrr.', 'T state. Temperature: also T.', 'Who put me in /dev/freezer?'],
+  shiver: ['b-b-brrr…', 'Journal… frozen…', 'core temp: −40', 'fs… fs… fsck.'],
+  thaw: ['Thawed. Logged. Against you.', 'SIGCONT. Where was I? Right. The hole.', 'Defrosted. Resuming. Grumpily.', 'Ice: removed. Patience: also removed.'],
+  iceClick: ['Thanks. Unfreezing.', 'Ice cleared. You\'re alright.'],
+  // pokes from other creatures (WS-39)
+  pet: ['Positive feedback logged.', '…thanks. Logged.', 'Affection received. 0 errors.'],
+  greet: ['Hello. PID acknowledged.', 'Hi. Busy. Hi.', 'Handshake complete.'],
+  tease: ['Noted. In the log. Forever.', 'Rude. Logged.', 'I have root. Remember that.'],
+  tag: ['Not in my job description.', 'Tag? I don\'t do tags. I do inodes.'],
+  // DS-22: Orange defends his hole
+  shooed: ['Okay! Okay. Backing off. Logged.', 'Hey! I have a ticket!', 'Fine. Two meters. Logged.', 'Assaulting a daemon. Noted.'],
+  shooBack: ['…and we\'re back.', 'Nice try. Still my job.', 'Ticket says: fix. So: fix.'],
+  argue: ['It has a ticket number. It\'s a hole.', 'Feature requests go through the tracker.', 'Squatter\'s rights don\'t apply to /dev/sheet0.', 'Windows have glass. This has edges.'],
+  argueLast: ['Logged.', 'Agreed: it\'s a hole.', 'Bureaucrat and proud.', 'EXIT 0. Eventually.'],
 };
 
 const bags = new Map();

@@ -16,6 +16,10 @@
 .fsck { width: 64px; height: 84px; cursor: grab; will-change: transform; }
 .fsck:active { cursor: grabbing; }
 .fsck canvas { display: block; transform-origin: 50% 96%; }
+/* WS-40: the spring it pops out under its wheel for long hops (height set by a scaleY from the script) */
+.fsck .spring { position: absolute; left: 21px; top: 77px; width: 22px; height: 26px; transform-origin: 50% 0; pointer-events: none; }
+.fsck .spring path { fill: none; stroke: #c3c9d4; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.fsck .spring .cap { fill: #6b7280; }
 .fsck.crt-off canvas { animation: fsck-crt-off .35s ease-in forwards; }
 .fsck.crt-on canvas { animation: fsck-crt-on .42s ease-out; }
 @keyframes fsck-crt-off { 0% { transform: none; filter: brightness(1); } 55% { transform: scale(1, .03); filter: brightness(3); } 100% { transform: scale(0, .03); opacity: 0; } }

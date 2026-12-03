@@ -47,15 +47,17 @@ export function mount(ctx) {
 
   // ---------------------------------------------------------------- sprite
   const el = ctx.overlay.create({ interactive: true, className: 'fsck', actor: { role: 'repair', name: 'fsck', kind: 'daemon' } });
-  el.innerHTML = '<canvas></canvas>';
-  const cv = el.querySelector('canvas');
+  const SPRING = 26;   // css px: the coil fully drawn (style.css .spring height)
+  el.innerHTML = `<canvas></canvas><svg class="spring" viewBox="0 0 22 ${SPRING}" preserveAspectRatio="none" style="display:none">
+    <path d="M11 0 L3 3 L19 7 L3 11 L19 15 L3 19 L19 23 L11 ${SPRING}"/><rect class="cap" x="2" y="${SPRING - 2}" width="18" height="2" rx="1"/></svg>`;
+  const cv = el.querySelector('canvas'), spring = el.querySelector('.spring');
   const dpr = Math.min(2, devicePixelRatio || 1);
   cv.width = W * dpr; cv.height = (H + 4) * dpr;
   cv.style.width = W + 'px'; cv.style.height = H + 4 + 'px';
   const g = cv.getContext('2d');
   g.scale(dpr, dpr);
 
-  const look = { face: 'sleep', led: 'blue', stat: 'S', arm: 'down', wheel: 0, progress: 0, squish: 1, pad: false, flip: false };
+  const look = { face: 'sleep', led: 'blue', stat: 'S', arm: 'down', wheel: 0, progress: 0, squish: 1, pad: false, flip: false, ice: false };
   let drawnKey = '';
   const skin = () => (ctx.settings.look === 'auto' ? (ctx.theme.name === 'night-cron' ? 'neon' : 'classic') : ctx.settings.look);
   function draw() {
@@ -66,12 +68,24 @@ export function mount(ctx) {
   const setLook = (p) => { Object.assign(look, p); draw(); };
 
   // ---------------------------------------------------------------- position & physics
-  const me = { x: 0, y: 0, vx: 0, vy: 0, air: false, layer: 'back', target: null };
-  let placed = '';
+  // me.lift: how far the spring holds the body above the feet (WS-40). pose: squash/stretch and lean of the canvas
+  // (a CSS transform, so a stretch is never clipped by the canvas). Both written only when they change.
+  const me = { x: 0, y: 0, vx: 0, vy: 0, air: false, layer: 'back', target: null, lift: 0, jx: 0, script: null };
+  const pose = { sx: 1, sy: 1, rot: 0 };
+  let placed = '', posed = '', springShown = 0;
   function place() {
-    const t = `translate(${Math.round(me.x - W / 2)}px, ${Math.round(me.y - H)}px)`;
+    const t = `translate(${Math.round(me.x + me.jx - W / 2)}px, ${Math.round(me.y - H - me.lift)}px)`;
     if (t !== placed) { el.style.transform = t; placed = t; }
+    const p = pose.sx === 1 && pose.sy === 1 && !pose.rot ? '' : `rotate(${pose.rot.toFixed(1)}deg) scale(${pose.sx.toFixed(2)}, ${pose.sy.toFixed(2)})`;
+    if (p !== posed) { cv.style.transform = p; posed = p; }
+    const L = Math.round(me.lift);
+    if (L !== springShown) {
+      springShown = L;
+      spring.style.display = L > 0 ? '' : 'none';
+      if (L > 0) spring.style.transform = `scaleY(${(L / SPRING).toFixed(2)})`;
+    }
   }
+  const setPose = (sy, rot = 0) => { pose.sy = sy; pose.sx = sy === 1 ? 1 : 1 / Math.sqrt(sy); pose.rot = rot; };   // volume kept
   const clampX = (x) => Math.max(W / 2, Math.min(ctx.desktop.size().w - W / 2, x));
   function surfaces(layer) {
     const sheet = ctx.desktop.sheet();
@@ -83,17 +97,28 @@ export function mount(ctx) {
     for (const p of surfaces(layer)) if (x > p.x + 6 && x < p.x + p.w - 6 && p.y >= y - 3 && p.y < best) best = p.y;
     return best;
   }
+  // The surface at x nearest to height y (a place to bounce off on the way).
+  function surfaceNear(x, y, layer) {
+    let best = ctx.desktop.size().h - 2;
+    for (const p of surfaces(layer)) if (x > p.x + 6 && x < p.x + p.w - 6 && Math.abs(p.y - y) < Math.abs(best - y) && p.y > H + 40) best = p.y;
+    return best;
+  }
+  const onOneSurface = (x1, x2, y, layer) => Math.abs(y - (ctx.desktop.size().h - 2)) < 3
+    || surfaces(layer).some((p) => Math.abs(p.y - y) < 3 && Math.min(x1, x2) > p.x + 6 && Math.max(x1, x2) < p.x + p.w - 6);
 
   let lowPower = false, mochiNear = false;
-  let urgent = false;
+  let urgent = false, hidden = false;
   const speed = () => 70 * (lowPower ? 0.5 : 1) * (mochiNear ? 0.6 : 1) * (urgent ? 2 : 1);
 
-  // The animation loop runs only while fsck rolls or falls.
+  // The animation loop runs only while fsck rolls, hops or falls.
   let stopLoop = null, pending = null, carried = false;
   const loopOn = () => { if (!stopLoop) stopLoop = ctx.raf(step, { fps: 30 }); };
   function step(dt) {
     if (carried) return;
-    if (me.air) {
+    if (frozen) { stopLoop?.(); stopLoop = null; return; }   // thaw() restarts it
+    if (me.script) {
+      runScript(dt);
+    } else if (me.air) {
       me.vy += G * dt;
       const py = me.y;
       me.y += me.vy * dt;
@@ -112,7 +137,119 @@ export function mount(ctx) {
       if (supportY(me.x, me.y, me.layer) > me.y + 2) { me.air = true; me.vy = 0; }
     }
     place();
-    if (!me.air && me.target == null) { stopLoop?.(); stopLoop = null; }
+    if (!me.air && me.target == null && !me.script) { stopLoop?.(); stopLoop = null; }
+  }
+
+  // ---------------------------------------------------------------- hops (WS-40)
+  // A move script is a list of timed phases {d, start(), f(k)}, k = 0..1 through the phase. It runs on the loop above.
+  const ease = (k) => k * k * (3 - 2 * k);
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function play(phases) {
+    phases = phases.filter(Boolean);
+    return new Promise((res, rej) => {
+      pending = { res, rej };
+      me.script = { phases, i: 0, t: 0 };
+      phases[0].start?.();
+      loopOn();
+    });
+  }
+  function runScript(dt) {
+    const s = me.script;
+    s.t += dt;
+    while (s.i < s.phases.length && s.t >= s.phases[s.i].d) {
+      s.phases[s.i].f?.(1);
+      s.t -= s.phases[s.i].d;
+      s.phases[++s.i]?.start?.();
+    }
+    if (s.i < s.phases.length) { s.phases[s.i].f?.(s.t / s.phases[s.i].d); return; }
+    me.script = null;
+    setPose(1);
+    const p = pending; pending = null; p?.res();
+  }
+  const spin = (dist) => setLook({ wheel: Math.round(((look.wheel + dist / 44) % 1) * 12) / 12 });
+  const dust = (n = 5) => ctx.particles.burst({ x: me.x, y: me.y - 2, count: n, colors: ['rgba(210,214,222,.8)'], shapes: ['circle'], speed: 90, gravity: 120, life: 0.35, size: 3, spread: 70, angle: -90, layer: me.layer });
+
+  // One ballistic arc from here to (x1, y1) with its top at `peak`: exact under gravity g, lands exactly on target.
+  function arc(x1, y1, peak, g, each) {
+    let x0, y0, tUp, T;
+    return {
+      get d() { return T; },
+      init() {
+        x0 = me.x; y0 = me.y;
+        tUp = Math.sqrt((2 * Math.max(1, y0 - peak)) / g);
+        T = tUp + Math.sqrt((2 * Math.max(1, y1 - peak)) / g);
+      },
+      f(k) {
+        const t = k * T, px = me.x;
+        me.x = lerp(x0, x1, k);
+        me.y = y0 - g * tUp * t + 0.5 * g * t * t;
+        spin(Math.abs(me.x - px) + 6);
+        each?.(t, T, tUp);
+      },
+    };
+  }
+  // A phase whose duration is only known once it starts (the arc starts wherever the last phase left fsck).
+  const arcPhase = (a, start) => {
+    const ph = { d: 1, start() { a.init(); ph.d = a.d; start?.(); }, f: (k) => a.f(k) };
+    return ph;
+  };
+  const headroom = () => H + 26 + me.lift;
+
+  // Desk-lamp hop: a glance (sometimes), anticipation crouch leaning back, stretch on take-off leaning into the arc,
+  // a slight stretch falling, squash on landing, overshoot, settle. The arms trail: up in the air, out on impact, down.
+  function lampHop(x1, y1, opts = {}) {
+    const dx = x1 - me.x, dir = Math.sign(dx) || (look.flip ? -1 : 1), rise = me.y - y1, big = rise > 120 || Math.abs(dx) > 240;
+    const peak = Math.max(headroom(), Math.min(me.y, y1) - Math.min(130, Math.max(34, 26 + Math.abs(dx) * 0.16 + Math.max(0, rise) * 0.22)));
+    const g = 2600, sq = big ? 0.66 : 0.76, lean = dir * (big ? 10 : 7);
+    const a = arc(x1, y1, peak, g, (t, T, tUp) => {
+      if (t < tUp) setPose(lerp(1.24, 1, t / tUp), lerp(lean, 0, t / tUp));
+      else { const k = (t - tUp) / (T - tUp); setPose(lerp(1, 1.08, k), lerp(0, -dir * 5, k)); }
+    });
+    return play([
+      !opts.chain && Math.random() < 0.35 && { d: rnd(0.18, 0.34), start: () => setLook({ face: 'look', flip: dir < 0 }), f: (k) => setPose(1, -dir * 3 * ease(k)) },
+      { d: opts.chain ? rnd(0.08, 0.12) : rnd(0.13, 0.2), start: () => setLook({ flip: dir < 0, arm: 'down', pad: false }), f: (k) => setPose(lerp(1, sq, ease(k)), lerp(0, -dir * 5, ease(k))) },
+      arcPhase(a, () => setLook({ arm: 'up', face: urgent ? 'strain' : 'idle' })),
+      { d: 0.07, start: () => { setLook({ arm: 'work', pad: !!opts.pad }); if (!opts.pad) dust(big ? 6 : 4); }, f: (k) => setPose(lerp(0.74, 0.68, k), -dir * 4) },
+      { d: 0.11, f: (k) => setPose(lerp(0.68, 1.08, ease(k)), lerp(-dir * 4, dir * 2, k)) },
+      { d: opts.chain ? 0.08 : 0.16, start: () => setLook({ arm: 'down' }), f: (k) => setPose(lerp(1.08, 1, ease(k)), lerp(dir * 2, 0, k)) },
+      big && !opts.chain && { d: 0.12, f: (k) => setPose(1 - 0.04 * Math.sin(k * Math.PI)) },
+    ]);
+  }
+
+  // Spring hop: a coil pops out under the wheel (with an overshoot), compresses, fires, bounces in 1–3 arcs
+  // (off the surfaces on the way, or a small "boing" in place before a tall one), compresses on the last landing
+  // and retracts.
+  function springHop(x1, y1, opts = {}) {
+    const x0 = me.x, y0 = me.y, dx = x1 - x0, dir = Math.sign(dx) || (look.flip ? -1 : 1), rise = y0 - y1;
+    const pts = [];
+    if (rise > 260 && Math.abs(dx) < 320) pts.push([x0 + dir * 6, y0, 46]);           // boing… BOING
+    const n = Math.max(1, Math.min(3, Math.ceil(Math.abs(dx) / 560)));
+    for (let i = 1; i < n; i++) { const x = x0 + (dx * i) / n; pts.push([x, surfaceNear(x, lerp(y0, y1, i / n), me.layer), null]); }
+    pts.push([x1, y1, null]);
+    const g = 1900, L = 13;
+    const phases = [{ d: 0.28, start: () => { setLook({ face: 'look', flip: dir < 0, pad: false, arm: 'down' }); if (Math.random() < 0.3) say(line('spring'), { rl: true }); },
+      f: (k) => { me.lift = k < 0.6 ? 19 * ease(k / 0.6) : lerp(19, L, ease((k - 0.6) / 0.4)); setPose(lerp(1, 0.94, k)); } }];
+    let fromY = y0;
+    pts.forEach(([x, y, hgt], i) => {
+      const top = hgt ? Math.min(fromY, y) - hgt : Math.min(fromY, y) - Math.min(240, Math.max(90, 70 + Math.abs(x - (i ? pts[i - 1][0] : x0)) * 0.18));
+      fromY = y;
+      phases.push({ d: 0.12, f: (k) => { me.lift = lerp(i ? 15 : L, 5, ease(k)); setPose(lerp(1, 0.8, k)); } });
+      const a = arc(x, y, Math.max(H + 26 + 20, top), g, (t, T, tUp) => {
+        const up = t < tUp, k = up ? t / tUp : (t - tUp) / (T - tUp);
+        me.lift = up ? lerp(21, 16, k) : lerp(16, 15, k);
+        setPose(up ? lerp(1.16, 1, k) : 1, up ? lerp(dir * 8, 0, k) : lerp(0, -dir * 4, k));
+      });
+      phases.push(arcPhase(a, () => setLook({ arm: 'up', face: 'idle' })));
+      if (i < pts.length - 1) phases.push({ d: 0.06, start: () => dust(3), f: () => setPose(0.86) });
+    });
+    phases.push(
+      { d: 0.1, start: () => { dust(5); setLook({ arm: 'work' }); }, f: (k) => { me.lift = lerp(15, 4, ease(k)); setPose(lerp(0.9, 0.72, k)); } },
+      { d: 0.14, f: (k) => { me.lift = lerp(4, 12, ease(k)); setPose(lerp(0.72, 1.06, ease(k))); } },
+      { d: 0.24, start: () => setLook({ arm: 'down' }), f: (k) => { me.lift = lerp(12, 0, ease(k)); setPose(lerp(1.06, 1, ease(k))); } },
+      { d: 0.08, start: () => setLook({ pad: !!opts.pad }), f: () => {} },
+    );
+    return play(phases);
   }
 
   // ---------------------------------------------------------------- abortable jobs
@@ -120,9 +257,22 @@ export function mount(ctx) {
   function abortJob() {
     token++;
     me.target = null;
+    me.script = null;
+    me.lift = 0; me.jx = 0;
+    setPose(1);
+    place();
+    holeWait = false; defence = null; nudge = null;   // DS-22: an aborted job takes its pending defence with it
     const p = pending; pending = null; p?.rej(ABORT);
   }
-  const wait = (ms) => { const my = token; return new Promise((res, rej) => ctx.after(ms, () => (alive && my === token ? res() : rej(ABORT)))); };
+  // Waits stretch while frozen: the job resumes where it was after the thaw (WS-40).
+  const wait = (ms) => {
+    const my = token;
+    return new Promise((res, rej) => ctx.after(ms, () => {
+      if (!alive || my !== token) return rej(ABORT);
+      if (!frozen) return res();
+      thawWaiters.push(() => (alive && my === token ? res() : rej(ABORT)));
+    }));
+  };
   function rollTo(x) {
     x = clampX(x);
     if (Math.abs(x - me.x) < 2) return Promise.resolve();
@@ -134,19 +284,114 @@ export function mount(ctx) {
     el.classList.add('crt-' + kind);
     return wait(kind === 'off' ? 350 : 420);
   }
-  async function hopTo(x, y, layer = me.layer, opts = {}) {
-    await crt('off');
-    Object.assign(me, { x: clampX(x), y, layer, air: false, target: null });
+  function placeAt(x, y, layer = me.layer, opts = {}) {
+    Object.assign(me, { x: clampX(x), y, layer, air: false, target: null, lift: 0 });
     el.setLayer(layer);
     el.setActorState({ layer });
     setLook({ pad: !!opts.pad });
     place();
+  }
+  async function hopTo(x, y, layer = me.layer, opts = {}) {
+    await crt('off');
+    placeAt(x, y, layer, opts);
     await crt('on');
   }
-  // Roll when the target is close on the same surface, otherwise "reboot" over there.
+  const trips = [];   // test hook (el.fsckDebug): how the last trips went
+  const trip = (how, extra = {}) => { trips.push({ t: Date.now(), how, ...extra }); if (trips.length > 40) trips.shift(); };
+
+  // With a sheet open the back layer is hidden behind it: fsck comes into the front layer from the nearer screen edge,
+  // on the floor, with a hop in from off screen.
+  async function enterFront(x) {
+    const { w: sw, h: sh } = ctx.desktop.size(), left = x < sw / 2;
+    Object.assign(me, { x: left ? -W : sw + W, y: sh - 2, layer: 'front', air: false, target: null, lift: 0 });
+    el.setLayer('front');
+    el.setActorState({ layer: 'front' });
+    setLook({ pad: false });
+    place();
+    await lampHop(left ? rnd(50, 110) : sw - rnd(50, 110), sh - 2);
+  }
+  // …and leaves it the same way: down to the floor, then hopping (or bouncing) off the nearer edge.
+  async function exitFront() {
+    const { w: sw, h: sh } = ctx.desktop.size(), floor = sh - 2, left = me.x < sw / 2;
+    if (me.y < floor - 4 || look.pad) {
+      const nx = clampX(me.x + (left ? -50 : 50));
+      await (floor - me.y > 320 ? springHop(nx, floor) : lampHop(nx, floor));
+    }
+    const out = left ? -W - 10 : sw + W + 10;
+    if (Math.abs(out - me.x) > 520) return springHop(out, floor);
+    while ((left ? me.x > -W : me.x < sw + W)) await lampHop(left ? Math.max(out, me.x - rnd(210, 290)) : Math.min(out, me.x + rnd(210, 290)), floor, { chain: true });
+  }
+  function switchLayer(layer) {
+    me.layer = layer;
+    el.setLayer(layer);
+    el.setActorState({ layer });
+  }
+
+  // Getting somewhere (WS-40): roll on the same surface, a desk-lamp hop across small gaps, a spring hop across big
+  // ones; now and then (8 %) the old CRT reboot, and always when nobody can see the trip (hidden, behind a sheet) or
+  // it's too high to jump.
   async function go(x, y, layer = 'back', opts = {}) {
-    if (layer === me.layer && !opts.pad && !look.pad && Math.abs(y - me.y) < 4 && Math.abs(x - me.x) < 600) return rollTo(x);
-    return hopTo(x, y, layer, opts);
+    x = clampX(x);
+    const sheet = ctx.desktop.sheet();
+    if (hidden || (sheet && layer === 'back' && me.layer === 'back')) { trip('unseen'); return placeAt(x, y, layer, opts); }   // 0 frames
+    const far = Math.abs(x - me.x) + Math.abs(y - me.y) > 300 || layer !== me.layer;
+    if (y < H + 30 || me.y - y > 760 || (far && Math.random() < 0.08)) {
+      trip('reboot');
+      if (far && Math.random() < 0.5) say(line('reboot'), { rl: true });
+      if (me.layer === 'front' && layer === 'back' && sheet) { await crt('off'); placeAt(x, y, layer, opts); el.classList.remove('crt-off'); return; }   // back on behind the sheet
+      return hopTo(x, y, layer, opts);
+    }
+    if (layer !== me.layer) {
+      if (layer === 'front' && sheet) { trip('enter'); await enterFront(x); }
+      else if (layer === 'back' && sheet) { trip('exit'); await exitFront(); return placeAt(x, y, 'back', opts); }
+      else switchLayer(layer);   // no sheet: both layers look the same
+    }
+    const dx = x - me.x, adx = Math.abs(dx), rise = me.y - y;
+    const flat = Math.abs(rise) < 4 && !opts.pad && !look.pad && onOneSurface(me.x, x, y, me.layer);
+    if (flat && adx < 2) return;
+    if (flat && (adx < 240 || (adx < 520 && Math.random() < 0.4))) { trip('roll', { dx: Math.round(adx) }); return rollTo(x); }
+    if (flat) {
+      trip('hops', { dx: Math.round(adx) });
+      const n = Math.ceil(adx / 270);
+      for (let i = 1; i <= n; i++) await lampHop(me.x + (x - me.x) / (n - i + 1), y, { chain: i > 1 });
+      return;
+    }
+    if (adx <= 420 && rise <= 260) { trip('hop', { dx: Math.round(adx), rise: Math.round(rise) }); return lampHop(x, y, opts); }
+    // A long way up (the floor to a hole, most often): not always one big spring. About half the time it rolls or
+    // hops along its own surface to a launch spot first, sizes the jump up, then takes a lamp hop when the rise is
+    // small or a straight-up boing… BOING when it's tall.
+    const launch = launchSpot(x, rise);
+    if (launch != null && Math.random() < 0.55) {
+      const ld = Math.abs(launch - me.x), via = ld < 200 || (ld < 340 && Math.random() < 0.5) ? 'roll' : 'hops';   // a long roll drags
+      if (via === 'roll') await rollTo(launch);
+      else { const n = Math.ceil(Math.abs(launch - me.x) / 270); for (let i = 1; i <= n; i++) await lampHop(me.x + (launch - me.x) / (n - i + 1), me.y, { chain: i > 1 }); }
+      const ax = Math.abs(x - me.x), up = rise <= 260 && ax <= 420;
+      trip(up ? 'approach-hop' : 'approach-spring', { via, dx: Math.round(adx), rise: Math.round(rise) });
+      if (Math.random() < 0.6) await sizeUp(Math.sign(x - me.x) || 1, rise);
+      return up ? lampHop(x, y, opts) : springHop(x, y, opts);
+    }
+    trip('spring', { dx: Math.round(adx), rise: Math.round(rise) });
+    return springHop(x, y, opts);
+  }
+  // Where to take off for a jump up to x: on the surface fsck stands on, short of the target (140–300 px for a lamp
+  // hop, 20–110 px under it for a spring), or null when that surface doesn't reach far enough.
+  function launchSpot(x, rise) {
+    if (rise < 40) return null;
+    const sw = ctx.desktop.size().w, floor = Math.abs(me.y - (ctx.desktop.size().h - 2)) < 3;
+    const s = floor ? { x: 0, w: sw } : surfaces(me.layer).find((p) => Math.abs(p.y - me.y) < 3 && me.x > p.x + 6 && me.x < p.x + p.w - 6);
+    if (!s) return null;
+    const from = Math.sign(me.x - x) || 1, lx = clampX(x + from * (rise <= 260 ? rnd(140, 300) : rnd(20, 110)));
+    if (lx < s.x + 10 || lx > s.x + s.w - 10 || Math.abs(lx - me.x) < 60) return null;
+    return lx;
+  }
+  // Sizing up a jump: looks up at the target, leans back, a little bounce of the knees (sometimes a log line).
+  function sizeUp(dir, rise) {
+    if (Math.random() < 0.3) say(line('sizeUp', { dy: Math.round(rise) }), { rl: true });
+    return play([
+      { d: rnd(0.3, 0.5), start: () => setLook({ face: 'look', flip: dir < 0, arm: 'down' }), f: (k) => setPose(1, -dir * 6 * ease(k)) },
+      { d: 0.22, f: (k) => setPose(1 - 0.07 * Math.sin(k * Math.PI), -dir * 6) },
+      { d: rnd(0.12, 0.3), f: (k) => setPose(1, lerp(-dir * 6, 0, ease(k))) },
+    ]);
   }
 
   // ---------------------------------------------------------------- speech (rate limited)
@@ -226,13 +471,17 @@ export function mount(ctx) {
   // ---------------------------------------------------------------- scheduling
   function schedule(ms = PERIOD[ctx.settings.patrol] || PERIOD.normal) {
     cancelRun?.();
+    nextReason = 'cron';
     nextRunAt = Date.now() + ms;
     cancelRun = ctx.after(ms, () => startSession('cron'));
     renderDock();
   }
+  let nextReason = 'cron';
   function soon(reason, delay) {
     if (sessionOn || stopped) return;
+    if (reason === 'ticket' && nextReason === 'ticket' && nextRunAt <= Date.now() + delay) return;   // an earlier tear keeps its slot
     cancelRun?.();
+    nextReason = reason;
     nextRunAt = Date.now() + delay;
     cancelRun = ctx.after(delay, () => startSession(reason));
     renderDock();
@@ -246,16 +495,22 @@ export function mount(ctx) {
   let preferId = null;
   // Tickets nobody answered about in this session (WS-14): asked again by the next session, not every round.
   const skipped = new Set(), counted = new Set();
+  // A tear isn't picked before its due time (WS-40), not even by a session that is already running (a cron patrol,
+  // the repair before it): the varied wait holds. A drop onto it (preferId) or a sev-3 update makes it due at once.
+  const notDue = (t) => t.kind === 'tear' && (due.get(t.id) || 0) > Date.now();
+  const dueTear = () => openTickets().some((t) => t.kind === 'tear' && !notDue(t));
   function pickTicket() {
-    const list = T.list().filter((t) => handles(t) && !skipped.has(t.id));
+    const list = T.list().filter((t) => handles(t) && !skipped.has(t.id) && (t.id === preferId || !notDue(t)));
     const pref = list.find((t) => t.id === preferId);
     preferId = null;
-    if (pref) return pref;
-    return list.sort((a, b) => b.sev - a.sev || PRIORITY[a.kind] - PRIORITY[b.kind] || a.born - b.born)[0] || null;
+    const t = pref || list.sort((a, b) => b.sev - a.sev || PRIORITY[a.kind] - PRIORITY[b.kind] || a.born - b.born)[0] || null;
+    if (t) due.delete(t.id);   // picked: never resumed again (a ticket left open, e.g. an unanswered error, waits for the cron, WS-14)
+    return t;
   }
 
   async function startSession(reason) {
     if (sessionOn || stopped || !alive || carried) return;
+    if (frozen) { thawWaiters.push(() => startSession(reason)); return; }   // after the thaw: never boot under the ice
     sessionOn = true;
     skipped.clear();
     let fixedAny = false;
@@ -275,8 +530,9 @@ export function mount(ctx) {
     } finally {
       sessionOn = false;
       urgent = false;
+      job = null;
       save();
-      if (!stopped && !carried) schedule();
+      if (!stopped && !carried) { schedule(); resumeDue(); }
     }
   }
 
@@ -292,7 +548,7 @@ export function mount(ctx) {
 
   async function shutdown() {
     const d = dockSpot();
-    if (me.layer !== 'back' || Math.abs(me.x - d.x) > 3 || Math.abs(me.y - d.y) > 3 || look.pad) await hopTo(d.x, d.y, 'back');
+    if (me.layer !== 'back' || Math.abs(me.x - d.x) > 3 || Math.abs(me.y - d.y) > 3 || look.pad) await go(d.x, d.y, 'back');
     if (Math.random() < 0.3) say(line('sleepy', { next: Math.round((PERIOD[ctx.settings.patrol] || PERIOD.normal) / 60000) + ' min' }), { rl: true });
     setLook({ face: 'sleep', arm: 'down', pad: false, squish: 1, flip: false });
     awake = false;
@@ -343,11 +599,22 @@ export function mount(ctx) {
 
   async function repairTear(t0) {
     let t = current(t0.id);
-    for (let i = 0; t?.busy && i < 10; i++) { say(line('occupied'), { rl: true }); await wait(1500); t = current(t0.id); }
     if (!t || !T.claim(t.id)) return false;
-    const b = bbox(t.points);
+    job = t.id;
+    holeWait = true;   // DS-22: from the claim on, a defence is answered beside the hole
+    let b = bbox(t.points);
     say(line('grumpy'), { rl: true });
-    await hopTo(b.x - 22, Math.min(ctx.desktop.size().h - 2, b.y + b.h + 6), 'front', { pad: true });
+    await go(b.x - 22, Math.min(ctx.desktop.size().h - 2, b.y + b.h + 6), 'front', { pad: true });
+    // Someone is in the hole: wait beside it (WS-40: after arriving, so the wait is seen), renewing the claim.
+    for (let i = 0; ((t = current(t0.id))?.busy || defence) && i < 6; i++) {   // DS-22: `|| defence`
+      if (!i && !defence) say(line('occupied'), { rl: true });
+      T.claim(t0.id);
+      if (!defence) await waitOr(1500);                              // DS-22: wait(1500), cut short by a defence
+      if (defence) { await answerDefence(b); T.claim(t0.id); i--; }  // DS-22: Orange shoos or argues
+    }
+    holeWait = false; defence = null;   // DS-22
+    if (!t || !T.claim(t.id)) { job = null; return false; }
+    b = bbox(t.points);
     setState('D', 'amber');
     say(`e2fsck: hole ${Math.round(t.x)},${Math.round(t.y)} · ${(t.area / 1000).toFixed(1)}k px²`, { force: true, duration: 2600 });
     await scan(b, 'front');
@@ -358,10 +625,11 @@ export function mount(ctx) {
       setLook({ face: 'work', arm, progress: prog - 0.2 });
       if (stage === 'stitch') say(line('working'), { rl: true });
       await wait(stage === 'restore' ? 700 : 900);
-      if (!T.progress(t.id, prog)) { p.remove(); setLook({ face: 'idle' }); return false; }
+      if (!T.progress(t.id, prog)) { p.remove(); setLook({ face: 'idle' }); job = null; return false; }
     }
     p.remove();
     stamp(b, 'front');
+    job = null;
     return finishFix('tear');
   }
 
@@ -369,7 +637,7 @@ export function mount(ctx) {
     if (!T.claim(t.id)) return false;
     say(line('crack'), { rl: true });
     const r = t.r || 24;
-    await hopTo(t.x - r - 18, t.y + r + 20, 'back', { pad: true });
+    await go(t.x - r - 18, t.y + r + 20, 'back', { pad: true });
     setState('D', 'amber');
     const p = patch({ x: t.x - r, y: t.y - r, w: 2 * r, h: 2 * r }, 'back');
     for (const [stage, prog, arm] of [['tape', 0.35, 'work'], ['stitch', 0.7, 'up'], ['restore', 1, 'work']]) {
@@ -448,6 +716,7 @@ export function mount(ctx) {
   async function patrol() {
     const ws = ctx.desktop.widgets().filter((w) => !w.expanded && w.id !== ctx.id).sort(() => Math.random() - 0.5).slice(0, 3);
     for (const w of ws) {
+      if (dueTear()) return false;   // a tear is due: the patrol can wait (WS-40)
       await go(w.rect.x + w.rect.w / 2, w.rect.y, 'back');
       await scan({ x: w.rect.x, y: w.rect.y, w: w.rect.w, h: Math.min(w.rect.h, 160) }, 'back');
       say(line('patrol', { name: w.widget }), { rl: true });
@@ -537,6 +806,7 @@ export function mount(ctx) {
     if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) {
       down.moved = true;
       carried = true;
+      if (frozen) thaw(true);
       if (sessionOn) say(line('interrupted'), { force: true });
       abortJob();
       el.classList.remove('crt-on', 'crt-off');   // an interrupted hop must not leave it switched off
@@ -564,6 +834,7 @@ export function mount(ctx) {
   let dropAt = null;
 
   function onClick() {
+    if (frozen) { say(line('iceClick'), { force: true }); return thaw(true); }
     const now = Date.now();
     clicks = clicks.filter((t) => now - t < 3000);
     clicks.push(now);
@@ -597,10 +868,38 @@ export function mount(ctx) {
   // ---------------------------------------------------------------- events
   ctx.on('ticket', ({ type, ticket }) => {
     renderDock();
-    if (type !== 'open' || stopped || !handles(ticket)) return;
-    const delay = ticket.kind === 'tear' ? (Number(ctx.settings.repairDelay) || 0) * 1000 + 300 : 2500;
-    soon('ticket', delay);
+    if (stopped || !handles(ticket)) return;
+    if (type === 'update' && ticket.kind === 'tear' && ticket.sev === 3) { due.set(ticket.id, Date.now()); return soon('ticket', 300); }   // the user wants it gone
+    if (type !== 'open') return;
+    const ms = ticket.kind === 'tear' ? repairWait(ticket) : 2500;
+    due.set(ticket.id, Date.now() + ms);
+    soon('ticket', ms);
   });
+  // A ticket that opened during a session (after its last pick) keeps its due time for when the session ends.
+  const due = new Map();
+  function resumeDue() {
+    const open = new Set(openTickets().map((t) => t.id));
+    let next = Infinity;
+    for (const [id, at] of due) { if (!open.has(id) || skipped.has(id)) due.delete(id); else next = Math.min(next, at); }
+    if (next < Infinity) soon('ticket', Math.max(300, next - Date.now()));
+  }
+  // When a tear gets repaired (WS-40): not always at once. The `repairDelay` setting is the minimum; on top of it
+  // 20 % come within 4 s, 55 % after 10–20 s, 25 % after 20–50 s, never later than 55 s after the tear opened, so
+  // travel, waits and the repair end well inside the host's 90 s TTL.
+  // The `repairDelay` setting picks the style: 0 = right away (0–4 s), 8 (default) = the varied mix above, 30 = patient
+  // (the mix, but never before 30 s). The cap shrinks by 15 s for every tear already waiting before this one, since
+  // repairs run one after another (~10–15 s each with travel): the third of three tears still ends inside the TTL.
+  function repairWait(t) {
+    const r = Math.random(), d = Number(ctx.settings.repairDelay) || 0;
+    const pick = d === 0 || r < 0.2 ? rnd(0, 4000) : r < 0.75 ? rnd(10000, 20000) : rnd(20000, 50000);
+    const ahead = openTickets().filter((o) => o.kind === 'tear' && o.id !== t.id && o.born <= (t.born || Date.now())).length;
+    const cap = Math.max(4000, 55000 - 15000 * ahead);
+    const ms = Math.min(cap - (Date.now() - (t.born || Date.now())), Math.max(d > 8 ? d * 1000 : 0, pick));
+    waits.push(Math.round(ms));
+    if (waits.length > 40) waits.shift();
+    return Math.max(0, ms) + 300;
+  }
+  const waits = [];   // test hook (el.fsckDebug)
   ctx.on('layout', (list) => {
     const moved = list.find((w) => {
       const p = prevRects.get(w.id);
@@ -618,14 +917,133 @@ export function mount(ctx) {
     mochiNear = near;
   });
   ctx.on('settings', () => { draw(); if (!sessionOn) schedule(); });
+  ctx.on('visibility', ({ visible }) => { hidden = !visible; });
+  ctx.on('actor-poke', onPoke);
   ctx.on('theme', draw);
+
+  // ---------------------------------------------------------------- pokes from other creatures (WS-39, WS-40)
+  // freeze: iced over, STAT T, shivering, the job paused (waits stretch, the claim is renewed); then it thaws,
+  // grumbles and carries on. A click cracks the ice early. Frozen in mid-hop: it freezes when it lands.
+  let frozen = null, job = null, pendingFreeze = 0;
+  const thawWaiters = [];
+  function freeze(ms) {
+    if (carried || stopped) return;
+    if (frozen) return;
+    if (me.script || me.air) { pendingFreeze = ms; return awaitLanding(); }
+    const before = { stat: look.stat, led: look.led, face: look.face };
+    frozen = { until: Date.now() + ms, before, timers: [] };
+    setLook({ ice: true, face: 'cold', led: 'blue' });
+    setState('T');
+    ctx.particles.burst({ x: me.x, y: me.y - H / 2, count: 10, colors: ['#e0fbfc', '#bde0fe', '#ffffff'], shapes: ['circle'], speed: 140, gravity: 60, life: 0.6, size: 3, spread: 360, layer: me.layer });
+    say(line('frozen'), { force: true, duration: 2200 });
+    if (job) T.claim(job);
+    // shiver in short bursts (8 fps for 0.5 s, every ~1.4 s): the only frames while frozen
+    const burst = () => {
+      if (!frozen) return;
+      for (let i = 0; i < 4; i++) frozen.timers.push(ctx.after(i * 125, () => { if (frozen) { me.jx = i % 2 ? -1.5 : 1.5; place(); } }));
+      frozen.timers.push(ctx.after(500, () => { if (frozen) { me.jx = 0; place(); } }));
+      if (Math.random() < 0.35) frozen.timers.push(ctx.after(600, () => frozen && say(line('shiver'), { rl: true })));
+      frozen.timers.push(ctx.after(rnd(1200, 1600), burst));
+    };
+    frozen.timers.push(ctx.after(700, burst));
+    frozen.timers.push(ctx.after(ms, () => thaw(false)));
+  }
+  function awaitLanding() {
+    const check = () => {
+      if (!alive || !pendingFreeze) return;
+      if (me.script || me.air) return ctx.after(100, check);
+      const ms = pendingFreeze; pendingFreeze = 0; freeze(ms);
+    };
+    ctx.after(100, check);
+  }
+  function thaw(early) {
+    if (!frozen) return;
+    const f = frozen;
+    frozen = null;
+    for (const c of f.timers) c();
+    me.jx = 0;
+    const asleep = !awake && !sessionOn;   // frozen in its sleep: it thaws back into its sleep (face, LED, STAT S)
+    setLook({ ice: false, face: asleep ? 'sleep' : 'strain', led: asleep ? 'blue' : f.before.led === 'blue' && awake ? (lowPower ? 'amber' : 'green') : f.before.led });
+    setState(asleep ? 'S' : f.before.stat === 'T' || f.before.stat === 'S' ? 'R' : f.before.stat);
+    ctx.particles.burst({ x: me.x, y: me.y - H / 2, count: 14, colors: ['#e0fbfc', '#a2d2ff', '#ffffff'], shapes: ['square'], speed: 220, gravity: 900, life: 0.7, size: 3, spread: 360, layer: me.layer });
+    if (!early) say(line('thaw'), { force: true });
+    if (job) T.claim(job);
+    ctx.after(700, () => { if (!frozen && look.face === 'strain') setLook({ face: 'idle' }); });
+    if (me.target != null || me.script || me.air) loopOn();
+    place();
+    for (const w of thawWaiters.splice(0)) w();
+  }
+  const pokeFace = (face, ms = 1200) => {
+    if (frozen || carried) return;
+    const was = look.face;
+    setLook({ face });
+    ctx.after(ms, () => { if (!frozen && look.face === face) setLook({ face: was }); });
+  };
+  function onPoke({ kind, data, from }) {
+    if (kind === 'freeze') return freeze(Number(data?.ms) || 3000);
+    if (frozen) return;
+    if (kind === 'tease' && (data?.defence === 'shoo' || data?.defence === 'argue')) return onDefence(data.defence);   // DS-22
+    if (kind === 'pet') { pokeFace('done'); say(line('pet'), { rl: true }); }
+    else if (kind === 'greet') { if (awake) { pokeFace('look'); say(line('greet'), { rl: true }); } }
+    else if (kind === 'tease') { pokeFace('strain'); say(line('tease'), { rl: true }); }
+    else if (kind === 'tag') { pokeFace('look'); say(line('tag'), { rl: true }); }
+  }
+
+  // ---------------------------------------------------------------- DS-22: Orange defends his hole
+  // DeskSprite pokes `tease` with data.defence (WS-39 actor-poke) while fsck waits beside his busy hole: 'shoo' makes
+  // it flinch, scoot back and keep its distance for 2–3 s before it hops back in; 'argue' gets an answer after a beat,
+  // and now and then the last word. Away from the hole it's only a face and a line. The claim is renewed throughout.
+  let holeWait = false, defence = null, nudge = null;
+  function onDefence(kind) {
+    if (!holeWait || !job) { pokeFace('strain'); say(line(kind === 'shoo' ? 'shooed' : 'argue'), { rl: true }); return; }   // not at a hole
+    defence = kind;
+    nudge?.();
+  }
+  // wait(ms), but a defence ends it at once (waits still stretch while frozen)
+  function waitOr(ms) {
+    return new Promise((res, rej) => {
+      let done = false;
+      const fin = (ok, e) => { if (done) return; done = true; nudge = null; ok ? res() : rej(e); };
+      nudge = () => fin(true);
+      wait(ms).then(() => fin(true), (e) => fin(false, e));
+    });
+  }
+  async function answerDefence(b) {
+    const kind = defence, hole = b.x + b.w / 2, facing = { flip: hole < me.x };
+    defence = null;
+    if (kind === 'shoo') {
+      const x0 = me.x, y0 = me.y, away = Math.sign(me.x - hole) || -1, pad = look.pad;
+      say(line('shooed'), { force: true, duration: 2200 });
+      // a flinch, then a small scoot backwards, still facing the hole, arms up
+      const a = arc(clampX(me.x + away * rnd(70, 110)), y0, Math.max(headroom(), y0 - rnd(22, 34)), 2600, (t, T, tUp) => setPose(t < tUp ? lerp(1.14, 1, t / tUp) : 1, -away * 6));
+      await play([
+        { d: 0.12, start: () => setLook({ face: 'strain', arm: 'up', ...facing }), f: (k) => setPose(lerp(1, 0.8, ease(k)), -away * 4 * k) },
+        arcPhase(a, () => setLook(facing)),
+        { d: 0.08, start: () => setLook({ pad }), f: (k) => setPose(lerp(0.84, 0.8, k)) },
+        { d: 0.16, f: (k) => setPose(lerp(0.8, 1, ease(k))) },
+      ]);
+      setLook({ face: 'look', arm: 'down', ...facing });
+      await wait(rnd(2000, 3000));
+      if (Math.random() < 0.5) say(line('shooBack'), { rl: true });
+      await lampHop(x0, y0, { pad, chain: true });
+      return;
+    }
+    // argue: Orange has the first word; fsck answers after a beat (arm up, a finger in the air), sometimes the last
+    setLook({ face: 'look', ...facing });
+    await wait(1300);
+    setLook({ face: 'strain', arm: 'up' });
+    say(line('argue'), { force: true, duration: 2600 });
+    await wait(2700);
+    setLook({ face: 'idle', arm: 'down' });
+    if (Math.random() < 0.5) { await wait(900); say(line('argueLast'), { force: true, duration: 1800 }); }
+  }
 
   // ---------------------------------------------------------------- menu
   ctx.menu.add({ icon: '▶', label: 'Run fsck now', action: () => { cancelRun?.(); startSession('cron'); } });
   ctx.menu.add({ icon: '≡', label: 'Show log', action: () => say(stats.log.slice(-4).map((l) => l.msg).join(' · ') || 'Log is empty.', { force: true, duration: 6000 }) });
   ctx.menu.add({ icon: '⏸', label: 'SIGSTOP / SIGCONT', action: () => {
     stopped = !stopped;
-    if (stopped) { abortJob(); cancelRun?.(); setLook({ face: 'sleep', led: 'off' }); setState('T'); say('SIGSTOP received. Frozen.', { force: true }); }
+    if (stopped) { if (frozen) thaw(true); abortJob(); cancelRun?.(); setLook({ face: 'sleep', led: 'off' }); setState('T'); say('SIGSTOP received. Frozen.', { force: true }); }
     else { setState('S', 'blue'); say('SIGCONT. Resuming schedule.', { force: true }); schedule(); }
   } });
 
@@ -634,5 +1052,9 @@ export function mount(ctx) {
   setState('S', 'blue');
   draw();
   schedule(45000 + Math.random() * 30000);   // first check shortly after login
+  // Test hook, off unless the page sets localStorage 'ws-debug-fsck' = '1' before fsck mounts (read-only, no cost).
+  let debugOn = false;
+  try { debugOn = localStorage.getItem('ws-debug-fsck') === '1'; } catch { /* no storage */ }
+  if (debugOn) el.fsckDebug = { trips, waits, get frozen() { return !!frozen; }, get job() { return job; }, get look() { return { ...look }; }, sample: (t) => repairWait(t), get me() { return { ...me, pad: look.pad, layer: me.layer }; } };
   return () => { alive = false; abortJob(); };
 }

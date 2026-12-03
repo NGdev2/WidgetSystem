@@ -4002,7 +4002,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-12-03 · PM · Accepted · before commit fixed review Lows: `data` must be a plain object (`rejected: 'data'`), the 1 KB limit counts UTF-8 bytes, docs: `actor-poke` in the Events table + untrusted-data note; tests extended (prune cost left as Low)
 
 ## WS-40 · fsck: varied repair timing, walks and spring-jumps to the job, can be frozen
-- **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM, 2026-12-01)
+- **Type:** Feature · **Severity:** Medium · **Status:** Accepted · **Reporter:** user (via PM, 2026-12-01)
 - **Today:** fsck waits the repair delay (default 8 s), claims the tear at once, and "reboots" next to it (CRT off,
   teleport, CRT on) whenever the target isn't on its own surface within 600 px.
 - **Plan:**
@@ -4017,8 +4017,193 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - Paint budget: frames only while moving (as today), no new idle loops.
 - **Acceptance:** over 10 tears, fsck reaches the hole by walking/jumping in at least 7; the start time varies;
   freeze shows, holds, thaws and the repair completes; perf while travelling within noise of today's roll.
+- **Dev notes (2026-12-03): built as designed (WS-39 Design), the pause's open items closed; In Review.**
+  - **Changed** (only `widgets/fsck`; commit with WS-40 alone, DS-22/DS-23 blocks in `main.js` come later and are marked):
+    - `main.js:70-196` position and move scripts: `me.lift` (spring height), `pose` (squash/stretch and lean as a CSS
+      transform on the canvas, written only on change), `play()`/`runScript()` timed phases on the existing 30 fps
+      loop (only while moving). `:201` `lampHop` (a glance 35 %, crouch leaning back, stretch and lean on take-off, a
+      slight stretch falling, squash on landing, overshoot, settle; arms trail; dust). `:223` `springHop` (the coil pops
+      with an overshoot, 1–3 arcs off surfaces on the way, a small boing before a tall rise, compress, retract).
+      `:303` `enterFront` / `:313` `exitFront` (a sheet open: in from the nearer screen edge, out the same way).
+    - `:332` `go()` planner: roll < 240 px on one surface (or 40 % < 520 px), hop chains along a surface, a lamp hop up
+      to 420 px across and 260 px up, beyond that a spring. **New since the pause:** the long leg up (the floor to a
+      hole) is not always one spring: 55 % of the time (`:377` `launchSpot`) it first rolls (< 200 px, or half the
+      time < 340 px) or hops along its surface to a launch spot (140–300 px short for a lamp hop, 20–110 px under the
+      target for a spring), sizes the jump up 60 % of the time (`:387` `sizeUp`: looks up, leans back, a knee bounce,
+      now and then a line like "Δy = 380 px. Fine."), then a lamp hop or a straight-up boing… BOING. Trips log as
+      `approach-hop` / `approach-spring`. The CRT reboot stays for 8 % of far trips and as the fallback (hidden,
+      behind a sheet, y < H+30, > 760 px up); `:340` going home from in front of a sheet by reboot now switches off
+      visibly first (it used to vanish without the CRT effect).
+    - **New since the pause, PM decision:** a session that is already running skips a tear that isn't due yet.
+      `:499` `notDue` / `dueTear` (the due time `repairWait` gave it; a drop onto it or a sev-3 update, `:862`, makes it
+      due at once), used by `pickTicket` (`:501`), and the patrol stops between widgets when a tear is due (`:709`).
+      The varied wait (`:879` `repairWait`: max(`repairDelay`, 20 % 0–4 s / 55 % 10–20 s / 25 % 20–50 s), cap 55 s
+      after the tear opened) is kept; `:870` `resumeDue` starts the next session at the due time.
+    - `:597` `repairTear`: claims, travels, waits beside a busy hole (renewing the claim), repairs.
+    - `:914` `freeze` / `:944` `thaw` / `:966` `onPoke` (WS-39 `actor-poke`): iced look, STAT `T`, shiver bursts
+      (8 fps × 0.5 s every ~1.4 s), log lines; waits stretch while frozen, the claim is renewed; a click cracks the ice;
+      frozen mid-hop freezes on landing. pet/greet/tease/tag: a face and a rate-limited line. `:989` `el.fsckDebug`
+      (test hook: trips, waits, frozen, job, me; read-only, no cost).
+    - `src/sprite.js` ice drawing and the `cold` face; `style.css` the spring; `src/lines.js` the WS-40 groups
+      (`reboot`, `spring`, `sizeUp`, `frozen`, `shiver`, `thaw`, `iceClick`, `pet`, `greet`, `tease`, `tag`).
+  - **Verified** (isolated studio instance 1280×720, port 47841; Orange paused so only filed tears count):
+    - **10-tear run** (one tear at a time at random spots on the expanded Daily Jobs; times from the ticket events,
+      open → claim / first patch / closed): t2 14.1 s wait, 15.6/19.9/21.5 s, enter+hop · t3 15.5/19.6/21.2, enter+hop
+      · t4 20.9/28.7/30.3, enter+approach-spring · t5 19.7/24.6/26.2, enter+spring · t6 9.5/13.9/15.5, enter+hop · t7
+      9.5/16.7/18.3, enter+approach-spring (hops) · t8 15.5/24.9/26.5, enter+spring, **frozen** by a Mochi `freeze`
+      4500 ms poke at 19.3 s: iced 19.3–23.9 s, claim held, repair finished · t9 41.0/46.3/47.9, enter+spring · t10
+      17.6/20.1/21.8, reboot · t11 12.4/16.7/18.3, enter+hop. **9 of 10 walked/jumped in** (1 reboot), claims 9.5–41 s
+      after opening, all resolved by fsck, the longest 47.9 s (TTL 90 s). Six more tears while recording clips:
+      enter+hop, spring, spring, approach-spring/roll, and the skip test below.
+    - **Skip test:** tear A claimed, then tear B filed (due 16.2 s): A repaired at 16.3 s, the session went home
+      instead of taking B, B claimed at 17.7 s (≥ its due time) and repaired at 24.3 s.
+    - Visuals checked frame by frame: lamp hop (crouch, stretch, arc, squash, pad), approach (stops under the hole,
+      leans back, spring pops, small boing, BOING up). A 400 px approach roll looked dull (≈6 s), hence the roll limit.
+    - `python3 -m unittest discover -s tests`: 45 OK. `node --check` (as `.mjs`): `main.js`, `src/lines.js`,
+      `src/sprite.js` OK.
+  - **Perf A/B** (live tree vs a `git archive HEAD` copy at 59f693d incl. DeskSprite HEAD; normal full-screen layer,
+    1854×1048; Daily Jobs, clock, DeskSprite, Mochi, fsck; hour pinned 14:00; Orange held asleep (dormant), Mochi asleep;
+    2 rounds in ABBA order, 3 × 20 s windows per instance; web process CPU from `/proc` (pidstat agrees within
+    0.1 points), host paints from `WIDGETSYSTEM_PERF_FRAMES`, callbacks from `?perf`; mean ± 95 % CI, n = 6):
+    - **Idle, everyone asleep:** web 2.58 ± 0.33 % (live) vs 3.41 ± 1.15 % (HEAD; one window at 6.2 %, the rest
+      2.4–3.5 %); host python 1.97 ± 0.21 vs 2.40 ± 0.44 %; host paints 1.76 ± 0.30 vs 2.30 ± 0.77 /s; page frames
+      0 vs 0. Callbacks per second identical: fsck 0.34 vs 0.35 `every` (its 3 s timer), 0 raf, 0 paints; Mochi
+      4.45/4.46, DeskSprite 7.6/7.6, clock 1/1. **Within noise, 0 new idle loops.**
+    - **fsck travel** (a patrol, "Run fsck now", started before each window): web 11.0 ± 1.1 % vs 6.6 ± 1.7 %; host
+      8.2 ± 0.7 vs 6.0 ± 1.0 %; paints 12.6 ± 1.0 vs 9.1 ± 1.3 /s; fsck rAF frames 7.5 vs 0.9 /s. The difference is
+      what the ticket asks for: HEAD reboots (0 frames) on almost every patrol leg on this layout and rolled in only one
+      of 6 windows; WS-40 walks and hops instead (≈150 frames per patrol). Per frame it's no dearer: the same 30 fps
+      loop, ≈ 0.70 % web per frame/s (live) vs ≈ 0.95 % (HEAD's roll window), and a hop covers in ~1 s what a roll needs
+      4–6 s for. So per moving second it matches today's roll; per patrol it costs ~5 s of motion that used to be a
+      teleport.
+  - **Open question for review/PM:** the acceptance says "perf while travelling within noise of today's roll". Met per
+    frame and per moving second; a patrol scene costs more than HEAD because HEAD mostly teleported. If that's too
+    much, the patrol could reboot more often (e.g. 30 % of patrol legs), leaving the walking for repairs.
+  - **Notes:** a harness glitch in the first run (my page-side list polling missed 3 open tickets) was cross-checked
+    against the host's ticket events; the numbers above are from the events.
+- **Review (2026-12-03, frozen copy HEAD 59f693d + the WS-40 fsck files; isolated instance, port 47872, scratchpad/qa40):
+  Changes requested (1 Medium). QA not started; the rest of the checklist waits for the fix.**
+  - **Medium 1: a left-open `error` ticket is re-asked every ~26 s (regression of WS-14).** `resumeDue()` (new, runs after
+    every session) restarts a session at the `due` time of every open ticket the widget handles, and `due` entries are only
+    dropped when the ticket closes. When the user ignores the "Restart / Leave it" question, `doctor()` returns `timeout`,
+    leaves the ticket open and adds it to `skipped`; the next session clears `skipped`, so `resumeDue` (due time already in
+    the past, `soon('ticket', 300)`) starts a new session at once, which asks again. Verified live: error ticket filed
+    against the clock, nobody answered: WS-40 claims at 4, 30, 56, 82, 108 s (a session, a CRT boot and the question every
+    ~26 s for as long as the ticket lives, 10 min TTL); HEAD (same test): claim at 4 s, release at 25 s, nothing more in 80 s.
+    The same shape retries any ticket a session gave up on without closing it (e.g. a tear that is `mending`) every 300 ms.
+    Fix idea: `resumeDue` only for tickets that became due *during* the session and weren't picked (drop a `due` entry when
+    its ticket is picked or skipped; or only consider tears), and never for `skipped` ids.
+  - **Low 2: freezing a sleeping fsck leaves it awake-looking.** `thaw` always sets face `strain` then `idle`, so a fsck that
+    was asleep (dock says "sleeping", STAT S) wakes with its eyes open (compared frames: `- -` before, `o_o` after).
+    Restore `before.face` when it was `sleep`.
+  - **Low 3: a session that starts while frozen overwrites the ice.** A ticket that falls due during a freeze starts a
+    session (`boot()` does `setState('R')`, `setLook({face:'idle'})`), so the iced fsck shows STAT `R`, green LED and the
+    normal face under the ice (verified: orphan filed 0.1 s after a freeze; frame at 5 s), and `thaw` then restores the old
+    `S` while it is awake. Keep `look`/STAT writes behind `frozen`, or have `startSession` wait for the thaw.
+  - **Low 4: the quick bucket is a spike at 8 s.** With the default `repairDelay` 8, `max(8 s, 0–4 s)` makes 20 % of repairs
+    start at exactly 8.0 s ("sometimes right away" never happens; only `repairDelay` 0 gives 0–4 s). Scale the bucket
+    (`rnd(min, min + 4 s)`) or document it. The cap also wins over the minimum, which is fine (options are 0, 8, 30).
+  - **Low 5: three tears at once can queue near the TTL.** Each tear's cap is 55 s after it opened but repairs run one after
+    another (~10-15 s each, plus boot): worst case the third starts at ~70 s and ends at ~85 s of 90. Not seen, rare, tight.
+  - **Low 6: DS-22 leftovers (only inert-ness checked).** With no defence poke nothing changes: `waitOr(1500)` is `wait(1500)`,
+    `onDefence` runs only for `tease` with `data.defence`. But `holeWait` stays `true` when the job is aborted inside the
+    hole-wait loop (drag, SIGSTOP), so a later `defence` poke would be queued and fire on the next repair; reset it in
+    `abortJob`.
+  - **Low 7: `el.fsckDebug`** is a test hook left on the overlay element in production code (read-only, free; fine to keep
+    but say so, or guard it).
+  - **Read and found sound:** the travel planner (`go`: roll, hop chains, lamp hop, spring, launch spot, enter/exit front,
+    reboot fallback for hidden, behind a sheet and too high; a tear vanishing mid-trip just lets the trip finish and the
+    repair returns false), dragging mid-hop (`abortJob` resets lift/pose/script and rejects `pending`; the drop resumes), the
+    loop (`step` stops when idle; frozen stops it; thaw restarts it; no other timers besides the 3 s `every`, the freeze burst
+    timers, which are cancelled on thaw, and `awaitLanding`'s 100 ms polling until the landing), freeze handling (claim renewed
+    at freeze and thaw, 8 s max is well inside the 20 s claim timeout; a click or drag cracks the ice; frozen mid-hop freezes
+    on landing; waits stretch, `thawWaiters` rejected on abort), the repair wait never past 55 s after opening (`born` is
+    `Date.now()`), the skip rule for a running session, and hidden (loops are parked by the host; new trips use the 0-frame
+    path).
+- **Dev notes, Round 2 (2026-12-03): the review's Medium and 6 Lows fixed; In Review.** Only `widgets/fsck/main.js`.
+  - **Medium 1 (WS-14 regression):** `:507` `pickTicket` drops a ticket's `due` entry when it picks it, and `:883`
+    `resumeDue` also drops entries of `skipped` tickets. So only tickets that fell due during a session and weren't
+    picked get a follow-up session; a ticket a session already took (an unanswered `error`, a tear that is `mending`)
+    waits for the next cron run, as in HEAD. **Scenario test** (live, isolated instance; a script in the scratchpad,
+    not a repo test, because fsck has no headless test harness): an `error` ticket filed against the clock and left
+    unanswered: claim at 3.2 s, the question, release at 26.5 s, **nothing more in 115 s** (before the fix: claims every
+    ~26 s). Note: a later session (cron, or one started for a tear) asks again once, by WS-14's rule; seen in the
+    three-tear test below, where the open error was asked first (sev 2), which delayed the first tear's claim to 33 s.
+  - **Low 2:** `:965` `thaw` from a freeze in its sleep restores the sleep: face `- -`, blue LED, STAT `S`, no "strain"
+    face. Verified: before `sleep/S/blue`, frozen `cold/T/blue/ice`, 0.1 s and 1.4 s after the thaw `sleep/S/blue`, dock
+    "active (sleeping)".
+  - **Low 3:** `:513` `startSession` during a freeze waits for the thaw (it queues itself on the thaw waiters), so
+    `boot()` never draws under the ice. Verified: freeze 4.5 s, an orphan filed 0.1 s later (due 2.5 s): at 1, 3 and
+    4.3 s still `cold/T/blue/ice` and actor state `stopped`; at 5 s booted (`idle/R/green`), then repaired the orphan.
+  - **Low 4 (decision):** the three `repairDelay` options now pick a style instead of a floor: **0** = right away
+    (0–4 s), **8 (default)** = the designed mix (20 % 0–4 s, 55 % 10–20 s, 25 % 20–50 s), **30** = patient (the mix,
+    never before 30 s). The setting's label ("Delay before repairing tears") still fits. Verified over 2 000 samples
+    each: default 20.1 % ≤ 4 s, 55.5 % 10–20 s, 24.5 % > 20 s, median 15.5 s, max 49.9 s; 0: all 0–4 s; 30: min 30,
+    max 50 s.
+  - **Low 5:** `:892` `repairWait` lowers the cap by 15 s for every tear that was already waiting when this one opened
+    (55 / 40 / 25 s, floor 4 s), since repairs run one after another. Verified with three tears filed at once: waits
+    14.0 / 34.9 (cap 40) / 12.1 s (cap 25); closed at 40.2 / 46.0 / 51.8 s (TTL 90 s), even with the open error asked
+    first.
+  - **Low 6 (DS-22 line, marked):** `abortJob` resets `holeWait`, `defence` and `nudge`.
+  - **Low 7:** `:1056` `el.fsckDebug` exists only when the page sets `localStorage['ws-debug-fsck'] = '1'` before fsck
+    mounts (checked: absent without it). The hook gained `look` and `sample` (for the tests above).
+  - **Checks:** `python3 -m unittest discover -s tests` OK; `node --check` OK; no errors in the instance log.
+  - **Perf idle spot-check** (same method as round 1; 1 round, 3 × 20 s each, live vs HEAD 59f693d, everyone asleep):
+    web 3.00 ± 0.37 % vs 2.40 ± 0.06 %, host 2.20 vs 1.88 %, host paints 2.17 vs 1.63 /s, page frames 0 vs 0. Callbacks
+    per second the same as HEAD (fsck 0.32 `every`, 0 raf, 0 paints; Mochi 4.47, DeskSprite 7.6, clock 1). The 0.6-point
+    gap is within this machine's window-to-window spread (round 1: live 2.0–3.2 %, HEAD 2.4–6.2 %): no new idle work.
+  - **DS-22 code in this file** (marked `DS-22`): loads, and is inert without a defence poke (`waitOr` is `wait`, the
+    `|| defence` arm of the hole-wait loop never runs).
+- **Re-review + QA, Round 2 (2026-12-03, frozen copy HEAD 59f693d + the round-2 fsck files; isolated instances, ports 47872-47874,
+  data in scratchpad/qa40): Accepted. Review: no High/Medium left, all seven findings fixed as described.**
+  - **Review:** `pickTicket` drops the `due` entry of a picked ticket and `resumeDue` drops `skipped` ones, so nothing a session
+    already took is resumed (error ticket, mending tear). `startSession` queues itself on the thaw waiters while frozen (several
+    queued starts are harmless: `sessionOn` guards; drag/SIGSTOP thaw just finds `carried`/`stopped`). `thaw` restores sleep when
+    `!awake && !sessionOn`. `repairWait`: 0 = 0-4 s, 8 = mix, 30 = mix with a 30 s floor; cap 55/40/25 s by tears ahead (floor 4 s).
+    `abortJob` resets `holeWait/defence/nudge`; `holeWait` is now set from the claim, so a defence that arrives during travel is
+    answered at the hole (DS-22 behaviour, inert without a poke). `fsckDebug` only behind `localStorage['ws-debug-fsck']`.
+    No new regression found. Remaining nit (Low, no action): a freeze poked mid-hop starts its timer at the landing, so the
+    iced time can exceed `ms` by the rest of the hop (about 1-3 s); harmless, the host cooldown is longer.
+  - **Error ticket asked once:** error filed against the clock and left unanswered, both instances at once: round 2 claim 4 s, release
+    25 s, **nothing more in 100 s** (round 1: every ~26 s); HEAD: claim 4, release 27, nothing more. Same as HEAD.
+  - **10 forced tears** (expanded sheet host, tears at random spots, one filed at a time; my driver let a few overlap, which also
+    exercised the queue; times from ticket events, open to claim / first patch / resolved): 2.1->3.5/11.6/13.2 s enter+approach-spring;
+    42.8->44.2/52.0/53.6 enter+approach-spring; 49.9->54.8/57.9/59.5 enter+approach-spring+spring+hop; 16.1->17.5/27.0/28.6
+    enter+approach-spring; 16.2->21.1/26.6/28.2 enter+approach-spring+spring; 25.0->26.4/35.4/37.0 enter+approach-hop; 3.6->5.9/8.4/10.0
+    hop; 15.0->16.6/22.6/24.2 approach-hop+enter+spring; 26.3->27.8/35.2/36.8 enter+approach-spring; 15.1->16.5/22.5/24.1 enter+spring.
+    **10 of 10 reached the hole by hopping/springing (0 reboots on the way in; reboots only seen leaving),** all repaired by fsck,
+    claims 3.5-54.8 s after opening (waits 2.1, 3.6 | 15.0, 15.1, 16.1, 16.2 | 25.0, 26.3, 42.8, 49.9: 20 % within 4 s, 40 % in 10-20 s,
+    40 % above 20 s), the longest tear closed at 59.5 s (TTL 90 s). Arrival mix: lamp hop 3, approach-spring/spring 7.
+  - **Three tears at once:** waits 21.9 / 15.6 / 15.9 s, claims 28.7 / 17.0 / 34.5, closed 33.5 / 27.7 / 41.6 s. A tear opened while
+    fsck was working was never taken before its wait (claims always >= wait; a later tear waited its own 15.6 s while another was repaired).
+  - **Freeze:** (1) during travel: poke mid-hop was deferred to the landing (`cold`/STAT `T`/blue/`ice`, actor state `stopped`,
+    claim still `fsck-1`), thawed after ~4 s and the repair finished. (2) during a repair (after the first patch, progress 0.35):
+    `cold T blue ice` for 4 s, claim kept, thawed to `work D amber` (progress 0.7), resolved at 12.2 s. (3) asleep: before
+    `sleep S blue`, during `cold T blue ice` (state `stopped`), after the thaw `sleep S blue` (Low 2 fixed, also checked 3 s later).
+    Early crack by click not exercised live this round (unchanged code path, verified round 1).
+  - **Visuals** (studio 1280x720 clips): entering from the right screen edge it makes lamp-style arcs (stretch up, arm up), bounces up
+    to the hole, lands on the ledge beside it with a rolling/wheel pad; the frozen look is clear (blue ice block, icicles under the
+    brim, cold `O O` face, STAT T) and the log line "T state. Temperature: also T." is funny. At contact-sheet scale the arc and the
+    freeze read well; I could not judge squash/stretch detail frame by frame beyond that (dev checked it in round 1).
+    Frames: scratchpad/qa40/hop_strip3.png (entry hop and landing, then iced), hop_strip.png (frozen with its line), clips clip1.mkv, clip2.mkv.
+  - **Perf** (normal 1854x1048 layer, HEAD instance and round-2 instance running side by side, same scenario script, web process CPU
+    from `/proc`, host paints from `WIDGETSYSTEM_PERF_FRAMES`, 30 s slices):
+    - **Idle, everyone asleep** (2 x 14 s, both instances): web 1.35 / 1.28 % vs HEAD 1.57 / 1.57 %, host 1.50 / 1.42 vs 1.42 / 1.35 %,
+      paints 0.50 / 0.42 vs 0.50 / 0.50 per s. Within noise, nothing new idle.
+    - **10-minute realistic window** (a patrol at 0 s, one expanded-sheet tear at ~160 s, another at ~340 s; fsck repaired the first
+      in 25 s and the second in 40 s, HEAD in 14 s each): web average **3.85 % vs 2.36 %** (+1.5 points of a core), host 2.93 vs 2.21 %,
+      paints 2.99 vs 1.91 per s. Quiet slices are identical (median 1.43 vs 1.33 %). Extra cost is bounded to the minutes with motion:
+      patrol slice 11.2 vs 4.7 %, and the long second repair 21.8 % in one 30 s slice (it also holds the full-screen sheet open for
+      longer, 40 s vs 14 s, and that sheet itself costs about 8 % in both). Over a 15-minute cron cycle: roughly +1 % web CPU. Accepted:
+      brief, bounded, and it is what walking and jumping cost.
+  - **Tests:** `python3 -m unittest discover -s tests` in the snapshot: 45 OK.
 - **History:**
   - 2026-12-01 · PM · Open · user request (with DS-22)
+  - 2026-12-02 · Dev · In Progress · paused at the user's request
+  - 2026-12-03 · Dev · In Review · finished: running sessions skip tears not yet due (PM), approach rolls/hops before the long jump up, 10-tear run 9/10 walked/jumped, freeze verified, perf A/B (idle within noise; patrol walks instead of teleporting)
+  - 2026-12-03 · Review · Changes requested · Medium: `resumeDue` re-runs a session every ~26 s for an `error` ticket the user left open (WS-14 regression, verified vs HEAD); 6 Lows (thaw wakes a sleeping fsck, session during freeze overwrites the ice, 8 s spike, three-tear queue, holeWait not reset, debug hook); QA not started
+  - 2026-12-03 · Dev · In Review · Round 2: resumeDue only for unpicked tickets (error asked once), thaw keeps the sleep, no boot under the ice, repairDelay styles (0/8/30), queue-aware cap, holeWait reset, debug hook behind a flag; idle spot-check unchanged
+  - 2026-12-03 · QA · Accepted · Round 2: all 7 findings verified fixed (error ticket asked once like HEAD, sleep restored, no boot under the ice, queue-aware cap); 10/10 tears reached by hops/springs, waits 2-50 s, longest tear closed at 59.5 s; three at once and freezes (travel, repair, asleep) hold the claim and finish; idle within noise; 10-min average web 3.85 % vs 2.36 % HEAD (+1.5, bounded to the motion); 45 tests OK
 
 ## WS-41 · Follow-ups from the WS-36 and WS-37 reviews (Lows)
 - **Type:** Bug / polish · **Severity:** Low · **Status:** Open · **Reporter:** Reviewer (WS-36, WS-37; filed by PM 2026-12-03)
