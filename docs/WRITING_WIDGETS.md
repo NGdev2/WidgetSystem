@@ -249,13 +249,16 @@ users only to the commit in a newer index, never straight to your latest push.
 ```
 
 - `id` and `permissions` must match your `widget.json` at that commit. `repo` is
-  `https://github.com/<owner>/<repo>` and nothing else. `sha` is the full 40-character commit hash;
-  `version` is the `version` in `widget.json` at that commit.
+  `https://github.com/<owner>/<repo>` and nothing else. `sha` is the full 40-character, lowercase
+  commit hash (an entry without one can't be installed). `version` is the release users see; keep it
+  equal to the `version` in `widget.json` at that commit.
 - **To get listed:** open a pull request on WidgetSystem that adds your entry. Push the commit first,
   then copy its hash (`git rev-parse HEAD`).
 - **To release an update:** a pull request that changes `sha` and `version`. Reviewers read the diff
   between the old and the new commit (`https://github.com/you/my-widget/compare/<old>...<new>`), so
   small, focused releases get merged faster.
+- **Test your entry first:** `WIDGETSYSTEM_INDEX_URL=file:///path/to/WidgetSystem/registry/index.json widgetctl start`
+  runs WidgetSystem on your edited index; then `widgetctl install my-widget` as users will.
 - After the merge, the widget shows up in everyone's Navigator within an hour (↻ refreshes it at once).
 
 Widgets you add with `widgetctl path add` keep working as before. They're your own folders, outside

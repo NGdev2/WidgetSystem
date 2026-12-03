@@ -122,20 +122,31 @@ def _ask(prompt):
 
 def nav_browse(refresh):
     r = call("ctl.nav.index", {"refresh": refresh, "checkUpdates": True}, timeout=60)
-    when = {"remote": "online", "cache": "cached", "local": "local copy"}.get(r["source"], r["source"])
+    when = {"remote": "online", "cache": "cached", "local": "local copy", "override": "WIDGETSYSTEM_INDEX_URL"}.get(r["source"], r["source"])
     print(f"Widget index ({when}){': ' + r['error'] if r.get('error') else ''}")
     for w in r["widgets"]:
         if w["installed"]:
-            state = {"builtin": "built-in", "user": "installed", "dev": "dev folder"}[w["source"]]
+            state = {"builtin": "built-in", "user": "installed", "dev": "your folder, not reviewed"}[w["source"]]
             if w.get("updateAvailable"):
                 state += ", update available"
         else:
-            state = "coming soon" if w["private"] else "-"
+            state = "coming soon" if w["private"] else "-" if w.get("sha") else "unpinned, can't install"
         perms = f"  [{', '.join(w['permissions'])}]" if w.get("permissions") else ""
         local = "" if w["inIndex"] or w.get("source") == "builtin" else "  (not in index)"
         print(f"  {w['id']:<16} {w['name']:<18} {state:<28}{perms}{local}")
+        if w.get("sha"):
+            print(f"  {'':<16} reviewed: {pin_text(w.get('indexVersion'), w['sha'])}")
+        if w.get("source") == "user" and w.get("installedSha"):
+            label = "installed" if w.get("pinned") else "installed before pinning"
+            print(f"  {'':<16} {label}: {pin_text(w.get('installedVersion'), w['installedSha'])}")
         if w.get("version") and w.get("path"):
-            print(f"  {'':<16} v{w['version']}  {w['path']}")
+            print(f"  {'':<16} widget.json v{w['version']}  {w['path']}")
+
+
+def pin_text(version, sha):
+    """'v0.1.1 · 3bec818' (either part may be missing)."""
+    v = f"v{str(version).lstrip('v')}" if version else ""
+    return " · ".join(x for x in (v, (sha or "")[:7]) if x)
 
 
 def nav_change(cmd, wid, yes):
@@ -150,15 +161,16 @@ def nav_change(cmd, wid, yes):
             if not yes and _ask("Install it anyway? [y/N] ") not in ("y", "yes"):
                 sys.exit("cancelled")
             params["acceptPermissions"] = perms
-        if entry and not entry.get("private") and not entry.get("installed"):
-            print(f"cloning {wid}...", flush=True)
+        if entry and not entry.get("private") and not entry.get("installed") and entry.get("sha"):
+            print(f"fetching {wid} {pin_text(entry.get('indexVersion'), entry['sha'])} (reviewed commit)...", flush=True)
     r = call(f"ctl.nav.{op}", params, timeout=300)
     if op == "install":
-        print(f"installed {wid} -> {r['path']}")
+        print(f"installed {wid} {pin_text(r.get('installedVersion'), r.get('installedSha'))} -> {r['path']}")
         adds = [f"{wid}:{v}" for v in r.get("variants") or []] or [wid]
         print("add it with: " + "  |  ".join(f"widgetctl add {a}" for a in adds))
     elif op == "update":
-        print(f"updated {wid} {r['from']} -> {r['to']}" if r["updated"] else f"{wid} is already up to date ({r['to']})")
+        v = f" (v{str(r['version']).lstrip('v')})" if r.get("version") else ""
+        print(f"updated {wid} {r['from']} -> {r['to']}{v}" if r["updated"] else f"{wid} is already up to date ({r['to']})")
     else:
         what = {"deleted": "deleted", "unlinked": "removed the link", "unregistered": "unregistered dev folder"}[r["kind"]]
         print(f"{what} {r['path']}; removed: {', '.join(r['removed']) or wid}")

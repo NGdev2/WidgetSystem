@@ -2,11 +2,17 @@
 
 The index of known widgets is registry/index.json in the WidgetSystem repo. It is fetched from
 GitHub (cached for an hour) and falls back to the cached copy, then to the copy in this checkout.
+Each entry pins one reviewed commit (`sha`, WS-36): install checks out exactly that commit, and update
+moves only to the commit a newer index pins, never to the repository's latest push.
 
 Security rules:
   * The client only ever sends a widget id. The git URL always comes from the index.
-  * Only https://github.com/<owner>/<repo> URLs are cloned, with git run directly (no shell),
-    with a timeout and without credential prompts.
+  * Only https://github.com/<owner>/<repo> URLs are fetched, with git run directly (no shell),
+    with a timeout and without credential prompts. Only the pinned commit is fetched; hooks are off
+    and submodules are never initialised.
+  * An entry without a valid sha is listed as unpinned and can't be installed or updated.
+  * Update refuses a checkout the user changed (edited files or local commits) instead of
+    overwriting it.
   * Nothing from a cloned repo is executed here. A widget's code only runs later, inside the
     shell page, like any other widget.
   * A widget whose widget.json asks for more permissions than its index entry declares is
@@ -22,13 +28,16 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import config
 from .registry import ID_RE, load_manifest
 
-INDEX_URL = "https://raw.githubusercontent.com/NGdev2/WidgetSystem/main/registry/index.json"
+# WIDGETSYSTEM_INDEX_URL lets you test an index change (e.g. your registry pull request) before it is merged:
+# an https:// URL or a file:// path to an index.json.
+# It is read fresh every time and never cached.
+INDEX_OVERRIDE = os.environ.get("WIDGETSYSTEM_INDEX_URL") or None
+INDEX_URL = INDEX_OVERRIDE or "https://raw.githubusercontent.com/NGdev2/WidgetSystem/main/registry/index.json"
 LOCAL_INDEX = config.REPO / "registry" / "index.json"
 CACHE_FILE = config.DATA_DIR / "navigator-index.json"
 CACHE_TTL = 3600          # seconds a fetched index stays fresh
@@ -37,13 +46,14 @@ FETCH_TIMEOUT = 5
 CLONE_TIMEOUT = 180
 PULL_TIMEOUT = 120
 REPO_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+PIN_FILE = "widgetsystem-pin.json"     # inside the install's .git folder: never part of the working tree
+SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false"]
 DANGEROUS = ("shell", "network")   # permissions the user must accept explicitly
 
 _lock = threading.Lock()           # one install/update/remove at a time
 _last_fail = 0.0
 _last_error = None
-_remote_heads = {}                 # clone folder -> (checked at, remote HEAD sha or None)
-HEAD_TTL = 600
 
 
 class NavError(Exception):
@@ -67,6 +77,9 @@ def _clean_entry(e):
         "permissions": strs(e.get("permissions")),
         "variants": strs(e.get("variants")),
         "private": bool(e.get("private")),
+        # the reviewed commit; an entry without a valid one stays listed but can't be installed
+        "sha": str(e["sha"]) if SHA_RE.match(str(e.get("sha", ""))) else None,
+        "indexVersion": str(e.get("version") or "")[:40],
     }
 
 
@@ -95,6 +108,13 @@ def load_index(refresh=False):
     global _last_fail, _last_error
     fetched_at, cached = _read_cache()
     now = time.time()
+    if INDEX_OVERRIDE:
+        try:
+            req = urllib.request.Request(INDEX_OVERRIDE, headers={"User-Agent": "WidgetSystem/1"})
+            with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as r:
+                return _parse_index(json.loads(r.read().decode("utf-8"))), {"source": "override", "fetchedAt": now, "error": None}
+        except (OSError, ValueError, urllib.error.URLError) as e:
+            return [], {"source": "none", "fetchedAt": None, "error": f"WIDGETSYSTEM_INDEX_URL unreadable ({e})"}
     if cached is not None and not refresh and now - fetched_at < CACHE_TTL:
         return cached, {"source": "cache", "fetchedAt": fetched_at, "error": None}
     error = None
@@ -163,6 +183,34 @@ def local_state(app, m):
     return {"source": "dev", "path": str(wdir), "updatable": False, "linked": False, "devPath": _dev_path(app, wdir)}
 
 
+def read_pin(top: Path):
+    """What the Navigator installed into this folder: {repo, sha, version}, or None (an install from before WS-36)."""
+    try:
+        pin = json.loads((Path(top) / ".git" / PIN_FILE).read_text())
+        return pin if isinstance(pin, dict) and SHA_RE.match(str(pin.get("sha", ""))) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_pin(top: Path, repo, sha, version):
+    (Path(top) / ".git" / PIN_FILE).write_text(json.dumps({"repo": repo, "sha": sha, "version": version,
+                                                           "installedAt": int(time.time())}))
+
+
+def _installed_sha(top: Path, look=False):
+    """The commit an install is on: its pin, else (look=True) its HEAD."""
+    pin = read_pin(top)
+    if pin:
+        return pin["sha"], pin.get("version") or "", True
+    if not look:
+        return None, "", False
+    try:
+        head = _git(["-C", str(top), "rev-parse", "HEAD"], 5).stdout.strip()
+    except NavError:
+        head = ""
+    return (head if SHA_RE.match(head) else None), "", False
+
+
 def _manifest_view(m):
     icon = m.get("icon") or "🧩"
     if re.search(r"\.(png|svg|webp|jpe?g|gif)$", icon, re.I):
@@ -176,7 +224,7 @@ def _manifest_view(m):
     }
 
 
-def _merged(app, entries):
+def _merged(app, entries, look=False):
     out, seen = [], set()
     for e in entries:
         seen.add(e["id"])
@@ -185,6 +233,12 @@ def _merged(app, entries):
                 "updatable": False, "localIcon": None}
         if m:
             item.update(local_state(app, m), **_manifest_view(m))
+            if item["source"] == "user" and item["updatable"]:
+                item["installedSha"], item["installedVersion"], item["pinned"] = _installed_sha(
+                    _user_top(Path(item["path"])), look=look)
+                # Update available = the index pins another commit than the one installed (no network needed).
+                if item["installedSha"] and e["sha"]:
+                    item["updateAvailable"] = item["installedSha"] != e["sha"]
         else:
             item["variantInfo"] = [{"id": v, "name": v.capitalize(), "description": ""} for v in e["variants"]]
         out.append(item)
@@ -259,31 +313,35 @@ def _rescan(app, before):
     return gone
 
 
-def _update_available(path, force=False):
-    """Compare the clone's HEAD with the remote's HEAD (git ls-remote; nothing is downloaded)."""
-    top = str(_user_top(Path(path)))
-    head = _git(["-C", top, "rev-parse", "HEAD"], 5).stdout.strip()
-    ts, remote = _remote_heads.get(top, (0, None))
-    if force or time.time() - ts > HEAD_TTL:
-        try:
-            r = _git(["-C", top, "ls-remote", "origin", "HEAD"], FETCH_TIMEOUT)
-            remote = r.stdout.split()[0] if r.returncode == 0 and r.stdout.strip() else None
-        except NavError:
-            remote = None
-        _remote_heads[top] = (time.time(), remote)
-    return None if not remote or not head else remote != head
+def install_commands(repo, sha, folder):
+    """The git commands that put exactly `sha` of `repo` into `folder`: an empty repo, a shallow fetch of that one
+    commit, a detached checkout. Hooks are off (core.hooksPath) and submodules are never initialised."""
+    f = str(folder)
+    return [
+        ["init", "-q", f],
+        ["-C", f, "remote", "add", "origin", repo],
+        ["-C", f, "fetch", "--depth", "1", "--no-tags", "origin", sha],
+        [*SAFE_GIT, "-C", f, "checkout", "-q", "--detach", sha],
+    ]
+
+
+def local_changes(top: Path):
+    """A user-facing reason why this checkout must not be moved (edited or added files), or None."""
+    r = _git(["-C", str(top), "status", "--porcelain", "--untracked-files=normal"], 10)
+    if r.returncode != 0:
+        return f"git status failed: {_git_err(r)}"
+    files = [ln[3:] for ln in r.stdout.splitlines() if ln.strip()]
+    if files:
+        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+        return f"you changed files in {top} ({', '.join(files[:3])}{more})"
+    return None
 
 
 # ---------------------------------------------------------------- operations
 def op_index(app, p):
     refresh = bool(p.get("refresh"))
     entries, meta = load_index(refresh=refresh)
-    items = _merged(app, entries)
-    if p.get("checkUpdates"):
-        todo = [i for i in items if i.get("updatable")]
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            for i, avail in zip(todo, ex.map(lambda i: _update_available(i["path"], refresh), todo)):
-                i["updateAvailable"] = avail
+    items = _merged(app, entries, look=bool(p.get("checkUpdates")))
     return {"widgets": items, **meta, "userWidgets": str(_user_root())}
 
 
@@ -296,6 +354,8 @@ def op_install(app, p):
         raise NavError(f"{e['name']} is not public yet (coming soon)")
     if not REPO_RE.match(e["repo"]):
         raise NavError(f"{e['name']} has no valid GitHub repository in the index")
+    if not e["sha"]:
+        raise NavError(f"{e['name']} has no reviewed commit in the index (no valid sha), so it can't be installed")
     m = app.registry.get(wid)
     if m:
         where = {"builtin": "built in", "user": "already installed", "dev": "available as a dev folder"}
@@ -307,19 +367,25 @@ def op_install(app, p):
     if target.exists() or target.is_symlink():
         raise NavError(f"{target} already exists; remove it first")
     root.mkdir(parents=True, exist_ok=True)
-    # Clone into a hidden folder (the registry skips dot-folders), check it, then move it in place.
+    # Fetch into a hidden folder (the registry skips dot-folders), check it, then move it in place.
     tmp = root / f".installing-{wid}-{os.getpid()}"
     shutil.rmtree(tmp, ignore_errors=True)
     try:
-        r = _git(["clone", "--depth", "1", "--no-tags", "--", e["repo"], str(tmp)], CLONE_TIMEOUT)
-        if r.returncode != 0:
-            raise NavError(f"git clone failed: {_git_err(r)}")
+        steps = ("git init", "git remote add", "fetching the reviewed commit", "git checkout")
+        for what, cmd in zip(steps, install_commands(e["repo"], e["sha"], tmp)):
+            r = _git(cmd, CLONE_TIMEOUT)
+            if r.returncode != 0:
+                raise NavError(f"{what} failed: {_git_err(r)}")
+        head = _git(["-C", str(tmp), "rev-parse", "HEAD"], 10).stdout.strip()
+        if head != e["sha"]:
+            raise NavError(f"git checked out {head[:7] or 'nothing'}, not the reviewed {e['sha'][:7]}")
         m = _validate_manifest(tmp, wid)
         _check_permissions(wid, m.get("permissions") or [], e["permissions"], accepted)
+        _write_pin(tmp, e["repo"], e["sha"], e["indexVersion"])
         tmp.rename(target)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    app.log(f"[navigator] installed {wid} from {e['repo']}")
+    app.log(f"[navigator] installed {wid} {e['indexVersion']} at {e['sha'][:7]} from {e['repo']}")
     _rescan(app, set())
     return _item(app, wid)
 
@@ -339,45 +405,62 @@ def op_update(app, p):
     if not st["updatable"]:
         raise NavError("This widget wasn't installed with git; remove it and install it again")
     top = _user_top(Path(m["_dir"]))
-    r = _git(["-C", str(top), "remote", "get-url", "origin"], 10)
-    origin = r.stdout.strip()
-    if r.returncode != 0 or not REPO_RE.match(origin.removesuffix(".git")):
+    e = _entry(wid)
+    if not e:
+        raise NavError(f"{wid!r} is no longer in the widget index; nothing to update to")
+    if not e["sha"]:
+        raise NavError(f"{e['name']} has no reviewed commit in the index (no valid sha); not updated")
+    r = _git(["-C", str(top), "config", "--get", "remote.origin.url"], 10)    # as stored (get-url applies insteadOf)
+    origin = r.stdout.strip().removesuffix(".git")
+    if r.returncode != 0 or not REPO_RE.match(origin):
         raise NavError(f"its git remote ({origin or 'none'}) isn't a GitHub https URL; update it by hand")
+    if origin.lower() != e["repo"].lower():
+        raise NavError(f"the index now points to {e['repo']}, but this install came from {origin}; remove it and install again")
     before = _git(["-C", str(top), "rev-parse", "HEAD"], 10).stdout.strip()
-    r = _git(["-C", str(top), "fetch", "--no-tags", "origin"], PULL_TIMEOUT)
+    pin = read_pin(top)
+    if before == e["sha"]:
+        if not pin or pin["sha"] != before:
+            _write_pin(top, e["repo"], e["sha"], e["indexVersion"])
+        return {"updated": False, "from": before[:7], "to": before[:7], "widget": _item(app, wid)}
+    # Never overwrite the user's work: edited files, or commits on top of what we installed.
+    changed = local_changes(top)
+    if changed:
+        raise NavError(f"{changed}. Not updated, so nothing is lost: undo your changes (git checkout .) "
+                       f"or remove the widget and install it again")
+    if pin and pin["sha"] != before:
+        raise NavError(f"{top} has local commits on top of the installed {pin['sha'][:7]}. Not updated, "
+                       f"so nothing is lost: remove the widget and install it again")
+    r = _git(["-C", str(top), "fetch", "--depth", "1", "--no-tags", "origin", e["sha"]], PULL_TIMEOUT)
     if r.returncode != 0:
-        raise NavError(f"git fetch failed: {_git_err(r)}")
-    up = _git(["-C", str(top), "rev-parse", "--verify", "@{upstream}"], 10).stdout.strip()
-    if not up:
-        raise NavError("its git checkout has no upstream branch; update it by hand")
-    if up != before:
-        # Look at the new widget.json before it lands on disk (hot reload would run it at once).
-        shown = _git(["-C", str(top), "show", f"{up}:widget.json"], 10)
-        try:
-            new = json.loads(shown.stdout) if shown.returncode == 0 else None
-        except ValueError:
-            new = None
-        if not isinstance(new, dict) or str(new.get("id", "")).lower() != wid:
-            raise NavError("the new version has no valid widget.json for this id; not updated")
-        old_perms = set(m.get("permissions") or [])
-        new_dangerous = [q for q in new.get("permissions") or [] if q in DANGEROUS and q not in old_perms]
-        e = _entry(wid)
-        if e:
-            _check_permissions(wid, new_dangerous, e["permissions"], [str(x) for x in p.get("acceptPermissions") or []])
-        elif new_dangerous:
-            raise NavError(f"the new version asks for new permissions ({', '.join(new_dangerous)}); update it by hand")
-        r = _git(["-C", str(top), "merge", "--ff-only", up], PULL_TIMEOUT)   # = pull --ff-only
-        if r.returncode != 0:
-            raise NavError(f"can't fast-forward (local changes?): {_git_err(r)}")
+        raise NavError(f"fetching the reviewed commit failed: {_git_err(r)}")
+    # Look at the new widget.json before it lands on disk (hot reload would run it at once).
+    shown = _git(["-C", str(top), "show", f"{e['sha']}:widget.json"], 10)
+    try:
+        new = json.loads(shown.stdout) if shown.returncode == 0 else None
+    except ValueError:
+        new = None
+    if not isinstance(new, dict) or str(new.get("id", "")).lower() != wid:
+        raise NavError("the new version has no valid widget.json for this id; not updated")
+    old_perms = set(m.get("permissions") or [])
+    wanted = [str(q) for q in new.get("permissions") or []]
+    extra = [q for q in wanted if q not in e["permissions"]]
+    if extra:
+        raise NavError(f"the new version asks for permissions its index entry doesn't declare ({', '.join(extra)}); not updated")
+    _check_permissions(wid, [q for q in wanted if q in DANGEROUS and q not in old_perms], e["permissions"],
+                       [str(x) for x in p.get("acceptPermissions") or []])
+    r = _git([*SAFE_GIT, "-C", str(top), "checkout", "-q", "--detach", e["sha"]], PULL_TIMEOUT)
+    if r.returncode != 0:
+        raise NavError(f"git checkout failed: {_git_err(r)}")
     after = _git(["-C", str(top), "rev-parse", "HEAD"], 10).stdout.strip()
-    _remote_heads.pop(str(top), None)
+    _write_pin(top, e["repo"], after, e["indexVersion"])
     app.registry.scan()
     nm = app.registry.get(wid)
     if after != before and nm:
-        app.log(f"[navigator] updated {wid} {before[:7]} -> {after[:7]}")
+        app.log(f"[navigator] updated {wid} {before[:7]} -> {after[:7]} ({e['indexVersion']})")
         app.bus.emit("widget-changed", nm)
     app.bus.emit("widgets", app.registry.public())
-    return {"updated": after != before, "from": before[:7], "to": after[:7], "widget": _item(app, wid)}
+    return {"updated": after != before, "from": before[:7], "to": after[:7], "version": e["indexVersion"],
+            "widget": _item(app, wid)}
 
 
 def op_remove(app, p):

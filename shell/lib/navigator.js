@@ -9,7 +9,7 @@ const PERM_INFO = {
 };
 const DANGEROUS = ['shell', 'network'];
 const STATUS = {
-  builtin: ['Built-in', 'muted'], user: ['Installed', 'accent'], dev: ['Dev folder', 'warn'],
+  builtin: ['Built-in', 'muted'], user: ['Installed', 'accent'], dev: ['Your folder', 'warn'],
   update: ['Update available', 'hot'], soon: ['Coming soon', 'muted dashed'],
 };
 
@@ -120,7 +120,7 @@ async function run(w, kind, params = {}) {
   try {
     const r = await call('nav.' + kind, { id: w.id, ...params });
     if (kind === 'install') st.note[w.id] = 'Installed. Add it to your desktop below.';
-    if (kind === 'update') st.note[w.id] = r.updated ? `Updated ${r.from} → ${r.to}.` : 'Already up to date.';
+    if (kind === 'update') st.note[w.id] = r.updated ? `Updated ${r.from} → ${r.to}${r.version ? ` (${ver(r.version)})` : ''}.` : 'Already up to date.';
     if (kind === 'remove') {
       st.note[w.id] = r.kind === 'unregistered' ? `Folder unregistered: ${r.path}` : 'Removed.';
       if (r.removed?.length > 1) st.note[w.id] += ` Also gone: ${r.removed.filter((x) => x !== w.id).join(', ')}.`;
@@ -189,6 +189,30 @@ function icon(w, cls = 'ws-nav-icon') {
   return el;
 }
 
+const short = (sha) => (sha || '').slice(0, 7);
+const ver = (v) => (v ? 'v' + String(v).replace(/^v/, '') : null);
+
+// Where the code comes from (WS-36): a reviewed commit pinned by the index, or the user's own folder.
+function pinInfo(w) {
+  if (w.source === 'builtin') return null;
+  if (w.source === 'dev') return { cls: 'warn', parts: ['your folder', 'not reviewed'] };
+  if (w.installed && w.source === 'user') {
+    if (!w.inIndex) return { cls: 'warn', parts: ['not in the index', 'not reviewed'] };
+    if (w.pinned) return { cls: 'rev', parts: ['reviewed', ver(w.installedVersion || w.indexVersion), short(w.installedSha)] };
+    return { cls: 'warn', parts: ['installed before pinning', short(w.installedSha)] };
+  }
+  if (w.private) return null;
+  if (!w.sha) return { cls: 'warn', parts: ['unpinned', 'can’t be installed'] };
+  return { cls: 'rev', parts: ['reviewed', ver(w.indexVersion), short(w.sha)] };
+}
+
+function pinLine(w) {
+  const p = pinInfo(w);
+  if (!p) return null;
+  const title = w.sha ? `Reviewed commit ${w.sha}` : 'Not reviewed by WidgetSystem: you run this code at your own risk';
+  return h('div', { class: `ws-nav-pin ${p.cls}`, title }, p.parts.filter(Boolean).join(' · '));
+}
+
 function chip(kind) {
   const [label, cls] = STATUS[kind];
   return h('span', { class: `ws-nav-chip ${cls}` }, label);
@@ -199,7 +223,7 @@ function permBadges(w) {
 }
 
 function progress(kind) {
-  const label = { install: 'Cloning…', update: 'Pulling…', remove: 'Removing…' }[kind];
+  const label = { install: 'Fetching…', update: 'Fetching…', remove: 'Removing…' }[kind];
   return h('div', { class: 'ws-nav-progress' }, h('i'), h('span', {}, label));
 }
 
@@ -214,10 +238,11 @@ function actionButtons(w, { compact = false } = {}) {
   if (st.busy[w.id]) return [progress(st.busy[w.id])];
   if (!w.installed) {
     if (w.private) return compact ? [] : [h('button', { class: 'ws-btn2', disabled: true }, 'Coming soon')];
+    if (!w.sha) return compact ? [] : [h('button', { class: 'ws-btn2', disabled: true, title: 'The index pins no reviewed commit for it' }, 'Unpinned')];
     return [h('button', { class: 'ws-btn2 primary', onclick: stop(() => askInstall(w)) }, 'Install')];
   }
   const out = compact ? variantButtons(w).slice(0, 2) : [];
-  if (w.updatable) out.push(h('button', { class: 'ws-btn2' + (w.updateAvailable ? ' primary' : ''), onclick: stop(() => run(w, 'update')) }, 'Update'));
+  if (w.updatable && w.inIndex && w.sha) out.push(h('button', { class: 'ws-btn2' + (w.updateAvailable ? ' primary' : ''), onclick: stop(() => run(w, 'update')) }, 'Update'));
   if (w.source !== 'builtin' && !compact) {
     out.push(h('button', { class: 'ws-btn2 danger', onclick: stop(() => askRemove(w)) }, w.source === 'dev' ? 'Unregister' : 'Remove'));
   }
@@ -237,6 +262,7 @@ function card(w) {
       w.author ? h('span', { class: 'ws-nav-author' }, w.author) : null,
       status ? chip(status) : null),
     h('p', {}, w.description || w.id),
+    pinLine(w),
     h('div', { class: 'ws-nav-tags' }, (w.tags || []).slice(0, 4).map((t) => h('span', { class: 'ws-nav-tag' }, t)), permBadges(w)),
     st.err[w.id] ? h('div', { class: 'ws-nav-msg err' }, st.err[w.id]) : null),
   h('div', { class: 'ws-nav-actions' }, actionButtons(w, { compact: true })));
@@ -275,11 +301,11 @@ function details(w) {
     return h('div', { class: 'ws-nav-empty' },
       h('div', { class: 'big' }, '⬢'),
       h('p', {}, st.data ? `${n} widget${n === 1 ? '' : 's'} in the index. Select one to see details.` : 'Loading the widget index…'),
-      h('p', { class: 'small' }, 'Publish your own: put it in a public GitHub repo with widget.json at the root, then open a pull request that adds it to registry/index.json.'));
+      h('p', { class: 'small' }, 'Publish your own: put it in a public GitHub repo with widget.json at the root, then open a pull request that adds it to registry/index.json with the commit to review.'));
   }
   const status = statusOf(w);
   const perms = permsOf(w);
-  const sourceText = { builtin: 'Built into WidgetSystem', user: w.linked ? 'Linked into your widgets folder' : w.updatable ? 'Installed from git' : 'Copied into your widgets folder', dev: 'Dev folder you registered' }[w.source];
+  const sourceText = { builtin: 'Built into WidgetSystem', user: w.linked ? 'Linked into your widgets folder' : w.updatable ? 'Installed from git' : 'Copied into your widgets folder', dev: 'Your own folder (widgetctl path add): not managed or reviewed by the Navigator' }[w.source];
   return h('div', { class: 'ws-nav-detail-in' },
     h('div', { class: 'ws-nav-dhead' }, icon(w, 'ws-nav-icon big'),
       h('div', {}, h('h3', {}, w.name),
@@ -299,6 +325,8 @@ function details(w) {
     section('Source',
       w.repo && /^https:\/\//.test(w.repo) ? h('button', { class: 'ws-nav-link', onclick: () => call('open', { url: w.repo }) }, w.repo.replace(/^https:\/\//, '') + ' ↗') : null,
       w.installed ? h('p', { class: 'muted' }, sourceText) : null,
+      pinLine(w),
+      w.updateAvailable ? h('p', { class: 'muted' }, `The index now pins ${[ver(w.indexVersion), short(w.sha)].filter(Boolean).join(' · ')}.`) : null,
       w.path ? h('div', { class: 'ws-nav-path' }, h('code', {}, w.path),
         h('button', { class: 'ws-nav-link', title: 'Open folder', onclick: () => call('open', { url: w.path }) }, 'Open folder')) : null));
 }
@@ -342,7 +370,8 @@ function renderFoot() {
   if (!parts) return;
   const m = st.meta;
   const src = !m ? '' : m.source === 'remote' ? `online index, ${ago(m.fetchedAt)}`
-    : m.source === 'cache' ? `cached index, ${ago(m.fetchedAt)}` : m.source === 'local' ? 'local index (offline copy)' : 'no index';
+    : m.source === 'cache' ? `cached index, ${ago(m.fetchedAt)}` : m.source === 'local' ? 'local index (offline copy)'
+      : m.source === 'override' ? 'test index (WIDGETSYSTEM_INDEX_URL)' : 'no index';
   parts.foot.replaceChildren(...[
     h('i', { class: 'bars' }),
     h('span', {}, st.loading ? 'Loading index…' : src),

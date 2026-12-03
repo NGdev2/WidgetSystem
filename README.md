@@ -15,7 +15,8 @@ and get patched up by a grumpy repair daemon. Every widget is a small HTML/CSS/J
 - **Living characters.** They walk on your widgets, sleep, talk, and react to what your computer
   is doing. When a widget goes full screen, they live *behind* it.
 - **Run widgets standalone or together.** Every widget repo ships `./run.sh`; inside WidgetSystem
-  you install them from the **Navigator**.
+  you install them from the **Navigator**, each pinned to a reviewed commit (updates come only when
+  a new commit has been reviewed).
 - **Hot reload, a small API, no build step.** Write a widget in a folder, save, see it on your desktop.
 
 ## The cast

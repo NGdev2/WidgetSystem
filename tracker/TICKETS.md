@@ -3589,7 +3589,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
        or accept it since the log file is the user's own.
 
 ## WS-36 · Proposal: safer widget installs from the Navigator (pinned, reviewed versions)
-- **Type:** Security / design · **Severity:** Medium (before third-party widgets are listed) · **Status:** Open (proposal) · **Reporter:** PM (user question, 2026-11-30)
+- **Type:** Security / design · **Severity:** Medium (before third-party widgets are listed) · **Status:** Accepted · **Reporter:** PM (user question, 2026-11-30)
 - **Today:** `registry/index.json` lists repo URLs; `nav.install` clones the repo's current HEAD and `nav.update`
   fast-forwards to the remote HEAD. A widget's JS runs in the shell page with the full `ctx` (trusted code). So a
   listed widget's owner could push a harmful update and every user who presses Update gets it, unreviewed.
@@ -3601,6 +3601,143 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
     user's own risk.
   - Keep the existing checks (https GitHub URLs only, no code run at install, explicit `shell`/`network` consent).
 - **Later (WS-38):** a real sandbox for third-party widgets.
+- **Dev notes (2026-12-01): built; tested against GitHub; In Review.** Built on top of the uncommitted WS-37 tree.
+  - **Index:** each entry has `sha` (full 40-char lowercase commit) and `version`. CyberTasks is pinned to
+    `41f8ff3…` v0.1.0 (its remote HEAD and tag v0.1.0). DeskSprite is pinned to `3bec818…` v0.1.1 (tag v0.1.1).
+    `navigator._clean_entry` keeps `sha` only if it matches `^[0-9a-f]{40}$`.
+  - **Entries without a valid sha** stay listed as "unpinned · can't be installed": install and update refuse
+    them. I chose that over installing HEAD because HEAD would skip the review, which is the point of this ticket.
+    Over hiding the entry because a typo in a PR would then vanish silently. Private (coming soon) entries need
+    no sha. The local `registry/index.json` fallback is pinned, so offline installs still work (test).
+  - **Install** (`install_commands`): `git init`, `remote add origin <repo>`,
+    `fetch --depth 1 --no-tags origin <sha>`, `-c core.hooksPath=/dev/null checkout -q --detach <sha>`. No
+    clone, no submodules. HEAD must equal the sha. The same hidden-folder, manifest and permission checks as
+    before. The pin goes in `<install>/.git/widgetsystem-pin.json` (`repo`, `sha`, `version`), which is outside the
+    working tree, so it never makes the checkout look changed. GitHub serves a fetch by full SHA (checked:
+    fresh install 0.66 s).
+  - **Update:** "update available" = the index sha ≠ the installed sha (from the pin, or HEAD for installs from
+    before pinning). No network, so the old `ls-remote` checks are gone. Update refuses:
+    - edited or untracked files (`git status --porcelain`);
+    - local commits (HEAD ≠ pin);
+    - an origin that isn't the entry's repo (read with `git config remote.origin.url`, since `get-url` applies
+      insteadOf);
+    - unpinned entries.
+
+    Then it fetches the pinned sha, checks the new `widget.json` (id, undeclared permissions, consent for new
+    `shell`/`network`), checks it out detached and rewrites the pin. It never pulls a branch. A pinned sha
+    older than the installed one is also a move (to the reviewed version).
+  - **Test hook:** `WIDGETSYSTEM_INDEX_URL` (https or file://) replaces the online index, read fresh every time,
+    never cached, footer "test index". Documented for authors testing their registry PR. It's also how the e2e
+    test below swaps pins.
+  - **UI** (`shell/lib/navigator.js`, `shell/navigator.css`):
+    - a mono line on the cards and in Source: `✓ reviewed · v0.1.1 · 3bec818`, `your folder · not reviewed`,
+      `unpinned · can't be installed`, `installed before pinning · <sha>`, `not in the index · not reviewed`;
+    - the "Dev folder" chip is now "Your folder";
+    - Install is disabled for unpinned entries; Update only shows for pinned index widgets;
+    - "The index now pins v… · …" when an update is available; progress labels say "Fetching…".
+
+    Only render-time code, no timers: 0 paints in 20 s with the panel open and idle.
+  - **widgetctl:** `browse` shows `reviewed: v0.1.1 · 3bec818`, `installed: …`, and "your folder, not reviewed"
+    or "unpinned, can't install". `install` prints `fetching desksprite v0.1.0 · 4b7a73f (reviewed commit)` and
+    `installed … v… · sha`. `update` prints `from -> to (vX)`. `uninstall` is unchanged.
+  - **Docs:** `docs/NAVIGATOR.md` (pinned model, publishing = PR bumping sha/version, diff review, testing with
+    `WIDGETSYSTEM_INDEX_URL`, review checklist + not allowed, security section, API fields). README: one sentence.
+  - **WS-37 files also touched:** `docs/WRITING_WIDGETS.md`, listing section only:
+    - the `version` wording: "the release users see; keep it equal to widget.json";
+    - "an entry without a sha can't be installed";
+    - a new "Test your entry first" bullet.
+  - **Verified** (isolated instance, port 47845, all dirs in scratchpad/ws36, `WIDGETSYSTEM_INDEX_URL` = a scratch
+    index file):
+    - `install qa-unpinned` (no sha) is refused.
+    - `install desksprite` at an old pin `4b7a73f` (v0.1.0) fetched from GitHub: HEAD = 4b7a73f, pin written,
+      clean status, hooks are samples only.
+    - Index pins `840ea8f` (not the remote HEAD `3bec818`): browse says "update available"; `update` gives HEAD
+      840ea8f, not HEAD of main.
+    - Index = real pin `3bec818`: `update` gives 3bec818; a second `update` says "already up to date".
+    - A local edit to `style.css` with a different pin: update refused naming the file; HEAD and the edit
+      untouched.
+    - `path add` of a scaffolded folder shows "your folder, not reviewed"; update on it is refused.
+    - Navigator in Night Cron and Glass (snapshots): reviewed lines, the update chip, "The index now pins …",
+      unpinned card with no Install button, test-index footer. Readable in both.
+    - Tests: new `tests/test_navigator.py` (12 tests). It covers sha format (10 bad forms), the pinned local
+      index, the offline fallback to it, the exact install commands, update detection, unpinned refusal, dirty
+      files and local commits refused with nothing fetched or changed, and a changed repo refused. It also has
+      offline end-to-end runs with real git against a local upstream (via `url.insteadOf`): install c1, then
+      update to the pinned c2 while upstream HEAD is c3; an install from before pinning (on a branch) updates
+      to the pin; a missing sha leaves no folder behind. Whole suite: 38 OK.
+  - **Notes / open:**
+    - DeskSprite's `widget.json` at `3bec818` still says `"version": "0.1.0"` although the commit is tagged v0.1.1.
+      The index says 0.1.1. The guide and the checklist ask for them to match: a DeskSprite version bump next
+      release.
+    - Until this is pushed, the online index on GitHub has no shas, so a running instance with this code shows
+      the online entries as unpinned (can't install) until the new index is live. Code and index ship in the
+      same push. A cached old index can show this for up to an hour (↻ fixes it).
+- **Review + QA (2026-12-03, frozen copy HEAD 959b50e + the WS-36 files; isolated instance, port 47870, data in scratchpad/qa36):**
+  - **Review: no High or Medium findings.** Security checks, all by reading `navigator.py` and by running them:
+    - **Only the pinned commit can land.** Install: `init`, `remote add`, `fetch --depth 1 --no-tags origin <sha>`, detached checkout,
+      then `HEAD == sha` is verified before the manifest check and the move into place. Update: fetch of the pinned sha only,
+      `widget.json` read with `git show <sha>:widget.json` before checkout, so a new permission is caught before hot reload;
+      checkout detached; no branch is ever pulled or merged. A moved branch or a new push upstream changes nothing.
+    - **The client sends only an id.** POSTing extra `sha`/`repo` to `nav.install` and `nav.update` is ignored; `../../x` is "not in the index".
+    - **Git safety.** Arguments are lists (no shell); sha is 40 lowercase hex, so it can't be an option; the repo must match
+      `https://github.com/<o>/<r>`, so `ext::` and `--upload-pack=` entries are refused (tested, nothing run); hooks off for checkout
+      (`core.hooksPath=/dev/null`), the fetched repo's hooks are never copied (only the init templates' samples exist), no
+      `.gitmodules` handling, nothing from the repo is executed. Config can't come from the fetched repo.
+      Pinning by sha also closes repo-takeover: a new owner of the URL can't produce the pinned commit.
+    - **Index sources.** The `WIDGETSYSTEM_INDEX_URL` override is env-only (not from config), never cached, can't fall back to the
+      cache or the local copy, shows "test index" in the panel and `WIDGETSYSTEM_INDEX_URL` in `browse`; `repo` rules still apply
+      to it, so it can point only at GitHub https repos. The cache holds only a previously fetched index (reviewed shas; it can lag a
+      withdrawn pin by up to an hour, as documented). The local fallback is the checkout's own pinned `registry/index.json`.
+    - **Update safety.** Refused for edited files, untracked files, local commits (HEAD != pin), an origin that isn't the entry's repo
+      (read with `config --get`, not `get-url`), a non-GitHub origin, unpinned entries, dev folders and links; an install from before
+      pinning (no pin file, on a branch) moves to the pin. Cleanup: a failed install leaves no `.installing-*` folder (tested with
+      a sha the remote doesn't have). The pin lives in `.git/widgetsystem-pin.json`, so it never dirties the tree; parsing needs a
+      valid sha or the file is ignored.
+  - **Lows (none blocks):**
+    1. `SHA_RE`, `REPO_RE` and `ID_RE` use `match` with `$`, which accepts a trailing newline: `sha + "\n"` and `https://github.com/a/b\n`
+       pass `_clean_entry` (verified) and the sha is stored with the newline. Harmless (list args; git just fails to find the ref), but use
+       `fullmatch`. A test for it is missing.
+    2. `WIDGETSYSTEM_INDEX_URL` accepts any scheme `urllib` knows (`http://`, `ftp://`...), docs say https or file://. Restrict to those two.
+    3. Update/install run git with the user's global/system config, so a global filter (git-lfs smudge, `diff.external`...) applies to the
+       fetched files. A trusted binary, but `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` in `_git` would close it.
+    4. Transition: a cached pre-WS-36 index (no shas) wins over the pinned local copy while the network is down, so every entry shows as
+       unpinned until the cache is replaced (tested; ↻ with network fixes it). Same for the first hour after the code ships without the index.
+    5. "✓ reviewed" on an installed card comes from the pin file only: it doesn't check that HEAD still equals the pin or that the tree is
+       unchanged (update does refuse). A plain copied folder in the widgets folder whose id is in the index shows "installed before pinning".
+    6. Malformed index entries (invalid `repo`) still show "✓ reviewed · …" with an enabled Install, and only fail on click. An installed widget
+       whose index entry lost its sha shows "installed" in `browse` with no hint that Update is refused.
+    7. Glass: the yellow "your folder · not reviewed" line is faint on the white card; readable, but low contrast.
+    8. The "Test your entry first" bullet (guide and NAVIGATOR.md) should say to `widgetctl stop` a running instance first, because
+       `start` on a running one ignores the new environment.
+  - **Docs vs code:** NAVIGATOR.md (pinned model, commands, fields, API table, security list), the guide's listing section and CONTRIBUTING's
+    last line match the code (`sha`, `version`, 40-char lowercase, unpinned = can't install, fetch commands, pin location, update refusals,
+    "within an hour" and the ↻). The WS-37 coupling points are all met. Only the scheme claim (Low 2) is off.
+  - **QA (real GitHub, isolated; every helper is bash and refuses to run outside scratchpad/qa36):**
+    - Online index (still unpinned until this is pushed): both entries "unpinned, can't install"; `install desksprite` refused.
+    - File:// index with the real pins: `install desksprite` (widgetctl): HEAD `3bec818` = pin, 0 changed files, pin file correct
+      (2.7 s wall including the CLI), detached, `origin` = the https URL, no `.gitmodules`. `nav.install` over the panel's HTTP API
+      for CyberTasks: HEAD `41f8ff3` = pin, clean, pin written.
+    - Older pin (`4b7a73f`, v0.1.0, a tag, not the remote HEAD `3bec818`): "update available" shown, `update` gave HEAD `4b7a73f`
+      ("updated 3bec818 -> 4b7a73f (v0.1.0)"), then "installed, no update". Back to the real pin: "update available", `update` gave
+      `3bec818`, the next `update` said "already up to date (3bec818)".
+    - Refusals: edited `style.css` (file named, HEAD and edit untouched), untracked file, a local commit (HEAD stayed `2419181`),
+      changed origin (`evil/DeskSprite`), non-GitHub origin (`file://`); after restoring them the update worked.
+    - Pre-pinning install (a plain shallow clone on `main`, no pin file): shown as "installed before pinning: 3bec818", updated to the
+      pin (detached `4b7a73f`) and a pin file written; a pre-pinning install already on the pinned commit just gets its pin file written and says up to date.
+    - Unpinned entry (uppercase sha) refused and labelled; `qa-bad` (sha the remote lacks) fails with git's message and leaves no temp folder;
+      `ext::` and `--upload-pack=` repos refused, `/tmp/pwned` not created. A scaffolded folder added with `path add` shows "your folder,
+      not reviewed", update says it is a dev folder, `uninstall` unregisters it.
+    - Offline: with the network down and a cache, "cached" source with the stale (unpinned) entries (Low 4); no cache: "local copy", pinned.
+    - Panel snapshots, both themes: Night Cron: "✓ reviewed · v0.1.0 · 4b7a73f", "UPDATE AVAILABLE" chip, "unpinned · can't be
+      installed" (no Install button), "TEST INDEX (WIDGETSYSTEM_INDEX_URL)" footer; Glass: "Your folder" chip + line, reviewed lines, test-index
+      footer. Readable in both (Low 7).
+    - **Idle paints with the panel open** (desktop otherwise empty): **0 in 60 s** in Night Cron and **0 in 60 s** in Glass. No timer was added
+      (render-time code only).
+    - **Tests:** `python3 -m unittest discover -s tests` in the snapshot: 38 OK (9.4 s).
+- **History:**
+  - 2026-12-01 · Dev · In Review · index pins sha+version (CyberTasks 41f8ff3 v0.1.0, DeskSprite 3bec818 v0.1.1); install fetches exactly that commit (no hooks, no submodules, pin in .git); update = sha comparison, moves only to the pinned sha, refuses edited checkouts; UI and widgetctl show reviewed/your folder; NAVIGATOR.md; 12 tests + live GitHub e2e
+  - 2026-12-03 · Review · Ready for QA · no High/Medium; 8 Lows (newline in `$` regexes, index URL schemes, global git config, stale unpinned cache offline, "reviewed" label from pin file only, malformed entries, Glass contrast, test-entry doc)
+  - 2026-12-03 · QA · Accepted · live GitHub install and update by pin (older pin, back to the real pin, up to date), exact sha and pin file checked, dirty/untracked/local-commit/origin refusals, pre-pinning install, unpinned refused, offline fallback, both themes, 0 idle paints with the panel open, 38 tests OK
 
 ## WS-37 · Proposal: "Write your first widget" guide + `widgetctl new` scaffold + listing rules
 - **Type:** Docs / DX · **Severity:** Medium (before inviting widget authors in the post) · **Status:** Accepted · **Reporter:** PM (user question, 2026-11-30)
