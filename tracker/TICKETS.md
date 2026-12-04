@@ -4226,6 +4226,16 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 - **History:**
   - 2026-12-03 · PM · Open · collected from the WS-36/WS-37 reviews
 
+## WS-42 · Speech bubbles are cut off at the screen's left and top edges
+- **Type:** Bug (cosmetic) · **Severity:** Low · **Status:** Open · **Reporter:** PM (seen in DS-22/WS-40 frames, 2026-12-03)
+- **Observation:** a creature near the left screen edge (fsck frozen beside a tear: "T state. Temperature: also T.") or
+  under the top edge (a tear near the top) gets a bubble that runs off screen, so the start of the line is missing.
+- **Expected:** `ctx.say` bubbles stay fully on screen: shift them horizontally inside the screen (the tail still
+  points at the anchor) and flip below the anchor when there's no room above.
+- **Acceptance:** anchors at x = 0–40 px and y = 0–40 px show the whole bubble in both themes; no extra paints.
+- **History:**
+  - 2026-12-04 · PM · Open · filed from DS-22/WS-40 frame review
+
 ## Performance notes, round 1 (2026-11-25)
 
 A/B in the QA instance, 3 alternations × 10 s (hidden case 15 s), means shown as *with* vs *without*.
