@@ -68,7 +68,7 @@ the metric is shared.
   - the web process: 0.20 %;
   - the iGPU: 0.54 points of busy.
 
-  That is ≈0.9 % of a core per paint in total. These per-paint figures hold at both 30/s and 60/s.
+  That is ≈0.9 % of a core per paint per second in total (the guides round it to 1 %). These per-paint figures hold at both 30/s and 60/s.
 - **A 100× larger changed area** (20×20 → 200×200 at the same rate) added only ≈1.4 web points. Xwayland and
   the iGPU stayed within their CIs.
 - **gnome-shell does not rise.** The video wallpaper keeps it compositing anyway, so Xwayland and our host

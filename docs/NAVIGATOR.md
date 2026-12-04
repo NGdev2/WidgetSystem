@@ -98,10 +98,12 @@ the last pinned commit to the new one (`https://github.com/<you>/<repo>/compare/
 releases get merged faster. Pushing to your repository alone changes nothing for users. If an update adds
 the `shell` or `network` permission, the entry must list it, and users have to accept it.
 
-**Test your entry before the pull request:** start an instance with your edited index, then install and
-update from it as users will.
+**Test your entry before the pull request:** stop any running instance (`widgetctl stop`; `start` on a running
+one ignores the new environment), start one with your edited index (an `https://` or `file://` URL; other
+schemes are refused), then install and update from it as users will.
 
 ```bash
+widgetctl stop
 WIDGETSYSTEM_INDEX_URL=file:///path/to/WidgetSystem/registry/index.json widgetctl start
 widgetctl browse && widgetctl install <id>
 ```

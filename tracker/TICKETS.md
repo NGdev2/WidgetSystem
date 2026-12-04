@@ -4206,7 +4206,7 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
   - 2026-12-03 · QA · Accepted · Round 2: all 7 findings verified fixed (error ticket asked once like HEAD, sleep restored, no boot under the ice, queue-aware cap); 10/10 tears reached by hops/springs, waits 2-50 s, longest tear closed at 59.5 s; three at once and freezes (travel, repair, asleep) hold the claim and finish; idle within noise; 10-min average web 3.85 % vs 2.36 % HEAD (+1.5, bounded to the motion); 45 tests OK
 
 ## WS-41 · Follow-ups from the WS-36 and WS-37 reviews (Lows)
-- **Type:** Bug / polish · **Severity:** Low · **Status:** Open · **Reporter:** Reviewer (WS-36, WS-37; filed by PM 2026-12-03)
+- **Type:** Bug / polish · **Severity:** Low · **Status:** Accepted · **Reporter:** Reviewer (WS-36, WS-37; filed by PM 2026-12-03)
 - **WS-37 (`widgetctl new`, guide, starter):**
   1. Ids and sha checks use `re.match(...$)`, which accepts a trailing newline: use `fullmatch` (also in navigator.py).
   2. `--name` with U+2028/U+2029 passes the control-character check and breaks the `//` header comment in main.js.
@@ -4223,8 +4223,66 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
      (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`) or `-c` overrides.
   3. Offline, a stale pre-pinning cache beats the pinned local index copy: prefer the newer or pinned one.
 - **Acceptance:** each item fixed or explicitly declined in Dev notes; tests for 1–3 of each list.
+- **Dev notes (2026-12-04): all items fixed or declined; In Review.**
+  - **WS-37:**
+    1. Fixed: `fullmatch` for ids, sha, repo and pin sha in `widgetsystem/navigator.py` and `registry.py` (id, variant id), `widgetctl new`. Tests: `test_trailing_newline_is_not_a_valid_id_sha_or_repo`, `test_new_refuses_builtin_ids_and_trailing_newline`.
+    2. Fixed: `new` refuses any name where `splitlines()` isn't one line (U+2028/2029, NEL, VT, FF) and DEL (`bin/widgetctl` new_widget). Test `test_new_refuses_unicode_line_breaks_in_the_name`.
+    3. Fixed: `new` refuses ids of the widgets in `widgets/` (`builtin_ids()` reads their widget.json, so it follows the folder, not a hard-coded list). Same test file.
+    4. Fixed: one wording and figure everywhere: "each paint per second costs about 1 % of a core" (PERFORMANCE.md says ≈0.9 %); 60/s is capped at about 45 % by the 50 paints/s limit. WRITING_WIDGETS.md section 7, starter `main.js` header, WIDGET_API.md (was "25 %"), PERFORMANCE.md.
+    5. Fixed: guide section 2 lists the exceptions (.md/.txt/.log; docs, tracker, test, tests, solo).
+    6. Fixed: starter comment now says ctx.on is for ctx events (settings, resize, key...).
+    7. Declined: harmless (old wrong registrations can still be removed by absolute path or in the Navigator); changing it would reintroduce the cwd bug.
+    8. Fixed: `export-solo` prints "unknown" when the source isn't a git checkout (also in VERSION; it already did there).
+  - **WS-36:**
+    1. Fixed (see WS-37 1): `fullmatch` for sha/repo/id; a repo with a trailing newline is now unpinned.
+    2. Fixed: `_check_scheme` in `navigator.py` allows only https and file for `WIDGETSYSTEM_INDEX_URL` and the default URL; other schemes give the "unreadable" message (not fetched). Test `test_index_url_scheme_is_https_or_file`. (urllib's own redirect handling is unchanged.)
+    3. Fixed: `_git` merges `GIT_ENV` (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`). The e2e tests, which serve github.com/qa/* through a global url rewrite, patch `nav.GIT_ENV` to their file. Test `test_git_runs_without_user_or_system_config` (a real git run with a user config sees nothing).
+    4. Fixed for the offline fallback: a cache with fewer pinned entries than the local index loses to the local copy (`load_index`, `_pinned_count`); a pinned cache still wins. Test `test_stale_cache_without_pins_loses_to_the_pinned_local_index`. Not changed: a fresh (under an hour) pre-pinning cache while online; the first refresh/TTL replaces it.
+    5. Fixed: with `checkUpdates` (Navigator, `widgetctl browse`) "reviewed" needs HEAD on the pin; local commits give `changedSincePin` and the label "changed since install" (`_installed_sha`, `_merged`, navigator.js `pinInfo`). A copied or linked folder now shows "your folder · not reviewed", no longer "installed before pinning". Test `test_reviewed_label_needs_head_on_the_pin`. Declined: checking for edited files (a `git status` per card on every browse; Update already refuses them).
+    6. Fixed: an entry with an invalid `repo` is parsed as unpinned (no "reviewed", no enabled Install; private entries exempt); `widgetctl browse` adds ", update refused (unpinned)" for an installed widget whose entry lost its sha. Test `test_malformed_repo_is_unpinned_not_reviewed`.
+    7. Fixed: Glass light: `.ws-nav-pin.warn` is #8a5a00 (`shell/navigator.css`); Night Cron and Glass dark keep the theme yellow. Checked in isolated snapshots (port 47880) in both themes.
+    8. Fixed: "stop a running instance first" in WRITING_WIDGETS.md and NAVIGATOR.md, plus the https/file only note.
+  - **WS-39 Low (prune per poke):** fixed: `prune` in `shell/lib/pokes.js` runs at most every 5 s (3000 distinct targets: 16 ms, checked in node). No change in behaviour below 256 pairs.
+  - **Tests:** `python3 -m unittest discover -s tests`: 53 tests OK. Not touched: widgets/pet, widgets/fsck, DeskSprite. No change needed there. Note: `widgetctl new` now refuses `pet` and `fsck` as ids (they are built-ins here).
+- **Review (2026-12-05, Reviewer): Ready for QA.** No High or Medium. All items are fixed as described and minimal; the WS-37 #7 and dirty-tree declines are agreed (old wrong `path add` entries were stored as absolute paths under the server's cwd, so `path remove <absolute path>` still removes them; a `git status` per card on every browse isn't worth it, Update already refuses edited files). `fullmatch` is used at every sha/repo/id/variant check (no `.match` left outside tests; the `$` in the patterns can't match before a trailing newline under `fullmatch`). Every git call in install/update goes through `_git`, which merges `GIT_ENV`. The prune throttle can't grow without bound (keys exist only for real actors and instances) and rate limiting is unchanged. Docs figures agree (1 % per paint per second, 45 % at the 50 paints/s limit, 9 % at 10/s, PERFORMANCE 0.9 %). Lows, none blocking:
+  1. Git isolation needs git 2.32+ (`GIT_CONFIG_GLOBAL` is ignored by older git, e.g. Debian 11 / Ubuntu 20.04): there the user's config still applies. `GIT_CONFIG_COUNT/PARAMETERS`, `GIT_DIR`, `GIT_SSH_COMMAND`, `GIT_EXEC_PATH` from the server's environment are still inherited. Cheap hardening: also point `HOME` and `XDG_CONFIG_HOME` at an empty folder for git, and drop `GIT_*` from the inherited env. Trade-off (not a defect): settings that only live in git config (`http.proxy`, `http.sslCAInfo`, credential helpers) no longer apply to installs; `https_proxy` in the environment still does. Worth one line in NAVIGATOR.md.
+  2. WRITING_WIDGETS section 2 lists the hot-reload exceptions incompletely: the watcher (`registry.py` `WATCH_SKIP_DIRS`) also skips `node_modules`, `dist`, `build`, `__pycache__`, `.venv` and any dot-folder. A widget whose `entry` lives in `dist/` won't reload.
+  3. `changedSincePin` is also true when `git rev-parse HEAD` fails (git missing, 5 s timeout): the card would say "changed since install" without a reason. Only reachable when git is broken.
+  4. `widgetctl browse` says just "installed" for a copied or linked folder (the Navigator says "your folder · not reviewed"), and a card with local commits says "update available" although Update will refuse until reinstalled.
+  5. The prune throttle has no regression test (only the dev's one-off node run); with `Date.now` going backwards the 5 s window suppresses pruning until the clock catches up (harmless, memory only).
+  6. NAVIGATOR.md / guide: `widgetctl stop` also stops the user's own desktop instance; say to run a plain `widgetctl start` afterwards.
+- **QA (2026-12-05, QA): Accepted.** Frozen snapshot = HEAD 6bec45a + the WS-41 files (diff checked: 14 files, no others). All instances isolated (all XDG_* and WIDGETSYSTEM_*_DIR under the scratch dir, ports 47871-47877, own HOME for the git-config test), all stopped at the end.
+  - `python3 -m unittest discover -s tests`: 53 tests OK (12 s).
+  - `widgetctl new`: good id OK; `clock`, `sysmon`, `pet`, `fsck` refused with the built-in message; `Clock` and `ok-id<newline>` refused as invalid ids; names with U+2028, U+2029, NEL, VT, FF, DEL refused ("one line"); `Café Münch 日本語 🚀`, quotes and backslash, ZWJ are accepted and widget.json stays valid JSON (also accepted: U+202E, harmless in the user's own name). `export-solo` from a non-git copy: "exported runner unknown", VERSION "WidgetSystem unknown".
+  - file:// index with entries for a foreign repo, a repo and a sha ending in a newline, a 6-char sha, a private entry and an id ending in a newline: the first four show "unpinned, can't install" and refuse install with the right message, the private one "coming soon", the newline id is dropped. Real GitHub install of DeskSprite at its pin 3bec818 works (2.8 s, HEAD = pin, pin file written). With a hostile `~/.gitconfig` (url rewrite of github.com, `core.hooksPath`, a required LFS filter) the snapshot installs fine and HEAD 6bec45a fails ("fetching the reviewed commit failed"): isolation proven, and the normal path still works.
+  - Labels (Navigator DOM + `browse`): reviewed (`reviewed · v0.1.1 · 3bec818`), local commit gives `changed since install · <sha>` (browse: "changed since install", Update refuses with "local commits"), pin file removed gives `installed before pinning`, `.git` removed or a symlink gives `your folder · not reviewed` (Navigator), dev folder `your folder · not reviewed`. Index entry whose repo became `http://` while installed: `browse` shows "update refused (unpinned)" and `update` refuses.
+  - Glass: "your folder · not reviewed" and "changed since install" use #8a5a00 on the light card: contrast 5.9:1 on white (AA), legible in the snapshot. Glass dark keeps #ffbd2e (computed style checked), Night Cron keeps the theme yellow (screenshots read).
+  - Index URL: `http://127.0.0.1:47874/...` (a listening test server), `ftp://`, `data:` are refused with "only https:// and file:// index URLs are allowed" and the test server's access log stayed empty (nothing fetched); `HTTPS://` is accepted (connection refused, as it should).
+  - Idle paints with the Navigator open (host paint counter, 30 s, 3 s + 6 s settle): empty layout 0 paints, 0.99 % of a core; stock layout (clock, system, Mochi) snapshot 0.60 and 0.66 paints/s (3.2 and 3.8 % of a core) against HEAD 0.63 and 0.80 paints/s (3.6 and 4.2 %): no change from this ticket.
+  - pokes.js (node): 3000 distinct pairs in 3 s take 9.8 ms; rate limit unchanged (2 s gap, 6 per minute).
+  - Lows from the review stay open as optional follow-ups (see Review above); no QA finding above Low.
 - **History:**
   - 2026-12-03 · PM · Open · collected from the WS-36/WS-37 reviews
+  - 2026-12-04 · Dev · In Review · all WS-36/WS-37 Lows fixed except WS-37 #7 (declined) and the dirty-tree "reviewed" check (declined); WS-39 prune throttled; 53 tests OK
+  - 2026-12-05 · Reviewer · Ready for QA · no High/Medium; 6 Lows noted, the two declines agreed
+  - 2026-12-05 · QA · Accepted · 53 tests OK; new/browse/install/http-refusal/label checks pass; real DeskSprite install works and survives a hostile gitconfig (HEAD fails); idle paints with the Navigator open unchanged (0 on an empty layout)
+
+## WS-43 · Follow-ups from the WS-41 review (Lows)
+- **Type:** Bug / polish · **Severity:** Low · **Status:** Open · **Reporter:** Reviewer (WS-41; filed by PM 2026-12-05)
+- **Items:**
+  1. Git isolation relies on `GIT_CONFIG_GLOBAL` (git ≥ 2.32); older git still reads the user's config, and inherited
+     `GIT_*` env (GIT_CONFIG_COUNT/PARAMETERS, GIT_DIR, GIT_SSH_COMMAND, GIT_EXEC_PATH) passes through. Also set
+     `HOME`/`XDG_CONFIG_HOME` to an empty dir and drop inherited `GIT_*`. Note in NAVIGATOR.md: proxies/CA/credential
+     helpers set only in git config don't apply to installs (env `https_proxy` does).
+  2. WRITING_WIDGETS §2: the hot-reload exceptions also include node_modules, dist, build, __pycache__, .venv and
+     dot-folders (an `entry` in dist/ won't reload).
+  3. `changedSincePin` is true when `git rev-parse HEAD` fails (git missing/timeout): show "unknown" instead.
+  4. `widgetctl browse`: say "your folder, not reviewed" for copied/linked folders like the Navigator; don't say
+     "update available" for a checkout with local commits that Update refuses.
+  5. A regression test for the pokes prune throttle (and a backwards clock).
+  6. Docs telling authors to `widgetctl stop` should add "then `widgetctl start` to get your desktop back".
+- **History:**
+  - 2026-12-05 · PM · Open · collected from the WS-41 review
 
 ## WS-42 · Speech bubbles are cut off at the screen's left and top edges
 - **Type:** Bug (cosmetic) · **Severity:** Low · **Status:** Open · **Reporter:** PM (seen in DS-22/WS-40 frames, 2026-12-03)

@@ -72,7 +72,7 @@ def load_manifest(path: Path):
     wdir = path.parent
     m = {**MANIFEST_DEFAULTS, **data}
     m["id"] = str(m.get("id") or wdir.name).lower()
-    if not ID_RE.match(m["id"]):
+    if not ID_RE.fullmatch(m["id"]):
         raise ValueError(f"invalid widget id {m['id']!r}")
     m.setdefault("name", m["id"])
     m["size"] = {**SIZE_DEFAULTS, **(data.get("size") or {})}
@@ -87,7 +87,7 @@ def load_manifest(path: Path):
     # sharing code and ctx.shared data). Each variant can override size, frame and settings.
     variants = []
     for v in data.get("variants") or []:
-        if not isinstance(v, dict) or not ID_RE.match(str(v.get("id", ""))):
+        if not isinstance(v, dict) or not ID_RE.fullmatch(str(v.get("id", ""))):
             raise ValueError(f"variant needs an id matching [a-z0-9-]: {v!r}")
         variants.append({
             "id": v["id"], "name": v.get("name", v["id"]), "description": v.get("description", m["description"]),

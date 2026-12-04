@@ -23,8 +23,10 @@ export function createPokes({ find, visible, hidden, deliver, fromActor = () => 
   const pairs = new Map();        // "instance>actor" -> [times in the last minute]
   const frozenUntil = new Map();  // actor -> when its last freeze ends
 
+  let lastPrune = -Infinity;
   function prune(t) {
-    if (pairs.size < 256) return;
+    if (pairs.size < 256 || t - lastPrune < 5000) return;   // at most every 5 s: thousands of live pairs don't cost a scan per poke
+    lastPrune = t;
     for (const [k, list] of pairs) if (!list.length || t - list[list.length - 1] > 60000) pairs.delete(k);
     for (const [k, until] of frozenUntil) if (t - until > POKE.freezeCooldownMs) frozenUntil.delete(k);
   }

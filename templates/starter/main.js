@@ -2,7 +2,7 @@
 // Guide: https://github.com/NGdev2/WidgetSystem/blob/main/docs/WRITING_WIDGETS.md
 //
 // Why there is no animation loop or timer here: every DOM change makes the whole widget layer repaint,
-// and every paint costs CPU (about 1 % of a core across the processes). A widget that sits still should
+// and every paint per second costs about 1 % of a core across the processes. A widget that sits still should
 // cost nothing, so this one renders at mount and then only when something happens (a click, a setting).
 
 export function mount(ctx) {
@@ -32,7 +32,7 @@ export function mount(ctx) {
     [...seg.children].forEach((el, i) => { if (el.classList.contains('on') !== i < lit) el.classList.toggle('on', i < lit); });
   }
 
-  // Listeners on your own elements go away with them on remount; for window-wide events use ctx.on().
+  // Listeners on your own elements go away with them on remount; for ctx events (settings, resize, key...) use ctx.on().
   ctx.root.addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;

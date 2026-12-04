@@ -356,8 +356,9 @@ Icons: `/icon?name=<icon-name>&size=<px>` serves any icon from the current GTK i
 
 ### Performance (please read)
 All widgets share **one full-screen transparent surface**. Any DOM or style change on any
-frame makes WebKit recomposite that whole surface and hand it to the window system. A
-single always-running 60 fps animation costs about 25% CPU on its own. In practice:
+frame makes WebKit recomposite that whole surface and hand it to the window system. Each
+paint per second costs about 1% of a core, so a single always-running 60 fps animation costs
+about 45% (the rate limit is 50 paints/s) on its own. In practice:
 - **Write to the DOM only when a value actually changed.** Even writing the same `transform`
   string again costs a repaint.
 - **Stop or slow your loop when idle.** Sleeping or standing still means no per-frame writes.

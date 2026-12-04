@@ -27,6 +27,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -48,6 +49,7 @@ PULL_TIMEOUT = 120
 REPO_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PIN_FILE = "widgetsystem-pin.json"     # inside the install's .git folder: never part of the working tree
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}   # no user/system git config (LFS filters, diff.external...)
 SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false"]
 DANGEROUS = ("shell", "network")   # permissions the user must accept explicitly
 
@@ -63,7 +65,7 @@ class NavError(Exception):
 # ---------------------------------------------------------------- index
 def _clean_entry(e):
     """Keep only well-formed fields of an index entry; None if it is unusable."""
-    if not isinstance(e, dict) or not ID_RE.match(str(e.get("id", ""))):
+    if not isinstance(e, dict) or not ID_RE.fullmatch(str(e.get("id", ""))):
         return None
     strs = lambda v: [str(x) for x in v if isinstance(x, (str, int, float))] if isinstance(v, list) else []
     return {
@@ -77,10 +79,21 @@ def _clean_entry(e):
         "permissions": strs(e.get("permissions")),
         "variants": strs(e.get("variants")),
         "private": bool(e.get("private")),
-        # the reviewed commit; an entry without a valid one stays listed but can't be installed
-        "sha": str(e["sha"]) if SHA_RE.match(str(e.get("sha", ""))) else None,
+        # the reviewed commit; an entry without a valid sha (or with an invalid repo) stays listed but can't be installed
+        "sha": str(e["sha"]) if SHA_RE.fullmatch(str(e.get("sha", ""))) and (
+            e.get("private") or REPO_RE.fullmatch(str(e.get("repo") or ""))) else None,
         "indexVersion": str(e.get("version") or "")[:40],
     }
+
+
+def _check_scheme(url):
+    """WIDGETSYSTEM_INDEX_URL and the index URL: https or file only (urllib would also open http, ftp...)."""
+    if urllib.parse.urlsplit(str(url)).scheme.lower() not in ("https", "file"):
+        raise ValueError("only https:// and file:// index URLs are allowed")
+
+
+def _pinned_count(entries):
+    return sum(1 for e in entries if e["sha"])
 
 
 def _parse_index(data):
@@ -110,6 +123,7 @@ def load_index(refresh=False):
     now = time.time()
     if INDEX_OVERRIDE:
         try:
+            _check_scheme(INDEX_OVERRIDE)
             req = urllib.request.Request(INDEX_OVERRIDE, headers={"User-Agent": "WidgetSystem/1"})
             with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as r:
                 return _parse_index(json.loads(r.read().decode("utf-8"))), {"source": "override", "fetchedAt": now, "error": None}
@@ -120,6 +134,7 @@ def load_index(refresh=False):
     error = None
     if refresh or now - _last_fail > RETRY_AFTER:
         try:
+            _check_scheme(INDEX_URL)
             req = urllib.request.Request(INDEX_URL, headers={"User-Agent": "WidgetSystem/1"})
             with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as r:
                 raw = json.loads(r.read().decode("utf-8"))
@@ -134,12 +149,16 @@ def load_index(refresh=False):
             error = _last_error
     else:
         error = _last_error
-    if cached is not None:
-        return cached, {"source": "cache", "fetchedAt": fetched_at, "error": error}
     try:
-        return _parse_index(json.loads(LOCAL_INDEX.read_text())), {"source": "local", "fetchedAt": None, "error": error}
+        local = _parse_index(json.loads(LOCAL_INDEX.read_text()))
     except (OSError, ValueError) as e:
+        if cached is not None:
+            return cached, {"source": "cache", "fetchedAt": fetched_at, "error": error}
         return [], {"source": "none", "fetchedAt": None, "error": f"{error}; no local index either ({e})"}
+    # A cache from before pinning (no shas) must not hide the pinned copy shipped with this checkout.
+    if cached is not None and _pinned_count(cached) >= _pinned_count(local):
+        return cached, {"source": "cache", "fetchedAt": fetched_at, "error": error}
+    return local, {"source": "local", "fetchedAt": None, "error": error}
 
 
 def _entry(wid):
@@ -187,7 +206,7 @@ def read_pin(top: Path):
     """What the Navigator installed into this folder: {repo, sha, version}, or None (an install from before WS-36)."""
     try:
         pin = json.loads((Path(top) / ".git" / PIN_FILE).read_text())
-        return pin if isinstance(pin, dict) and SHA_RE.match(str(pin.get("sha", ""))) else None
+        return pin if isinstance(pin, dict) and SHA_RE.fullmatch(str(pin.get("sha", ""))) else None
     except (OSError, ValueError):
         return None
 
@@ -198,9 +217,10 @@ def _write_pin(top: Path, repo, sha, version):
 
 
 def _installed_sha(top: Path, look=False):
-    """The commit an install is on: its pin, else (look=True) its HEAD."""
+    """The commit an install is on: its pin, else (look=True) its HEAD. With look=True the pin only counts
+    while HEAD is still on it (the third value is False for local commits or a checkout moved by hand)."""
     pin = read_pin(top)
-    if pin:
+    if pin and not look:
         return pin["sha"], pin.get("version") or "", True
     if not look:
         return None, "", False
@@ -208,7 +228,10 @@ def _installed_sha(top: Path, look=False):
         head = _git(["-C", str(top), "rev-parse", "HEAD"], 5).stdout.strip()
     except NavError:
         head = ""
-    return (head if SHA_RE.match(head) else None), "", False
+    head = head if SHA_RE.fullmatch(head) else None
+    if pin and head == pin["sha"]:
+        return head, pin.get("version") or "", True       # still exactly the reviewed commit
+    return head or (pin or {}).get("sha"), "", False
 
 
 def _manifest_view(m):
@@ -237,6 +260,7 @@ def _merged(app, entries, look=False):
                 item["installedSha"], item["installedVersion"], item["pinned"] = _installed_sha(
                     _user_top(Path(item["path"])), look=look)
                 # Update available = the index pins another commit than the one installed (no network needed).
+                item["changedSincePin"] = bool(look and not item["pinned"] and read_pin(_user_top(Path(item["path"]))))
                 if item["installedSha"] and e["sha"]:
                     item["updateAvailable"] = item["installedSha"] != e["sha"]
         else:
@@ -262,7 +286,7 @@ def _item(app, wid):
 
 # ---------------------------------------------------------------- helpers
 def _git(args, timeout, cwd=None):
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true", "SSH_ASKPASS": "true"}
+    env = {**os.environ, **GIT_ENV, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true", "SSH_ASKPASS": "true"}
     try:
         r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
@@ -352,10 +376,10 @@ def op_install(app, p):
         raise NavError(f"{wid!r} is not in the widget index")
     if e["private"]:
         raise NavError(f"{e['name']} is not public yet (coming soon)")
-    if not REPO_RE.match(e["repo"]):
+    if not REPO_RE.fullmatch(e["repo"]):
         raise NavError(f"{e['name']} has no valid GitHub repository in the index")
     if not e["sha"]:
-        raise NavError(f"{e['name']} has no reviewed commit in the index (no valid sha), so it can't be installed")
+        raise NavError(f"{e['name']} has no reviewed commit in the index (no valid sha and GitHub repo), so it can't be installed")
     m = app.registry.get(wid)
     if m:
         where = {"builtin": "built in", "user": "already installed", "dev": "available as a dev folder"}
@@ -412,7 +436,7 @@ def op_update(app, p):
         raise NavError(f"{e['name']} has no reviewed commit in the index (no valid sha); not updated")
     r = _git(["-C", str(top), "config", "--get", "remote.origin.url"], 10)    # as stored (get-url applies insteadOf)
     origin = r.stdout.strip().removesuffix(".git")
-    if r.returncode != 0 or not REPO_RE.match(origin):
+    if r.returncode != 0 or not REPO_RE.fullmatch(origin):
         raise NavError(f"its git remote ({origin or 'none'}) isn't a GitHub https URL; update it by hand")
     if origin.lower() != e["repo"].lower():
         raise NavError(f"the index now points to {e['repo']}, but this install came from {origin}; remove it and install again")

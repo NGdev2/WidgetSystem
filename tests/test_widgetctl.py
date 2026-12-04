@@ -194,6 +194,25 @@ class Widgetctl(unittest.TestCase):
         self.assertEqual(self.ctl("new", "ok-id", str(self.tmp / "x"), "--name", "two\nlines")[0], 1)
         self.assertFalse((self.tmp / "x").exists())
 
+    def test_new_refuses_unicode_line_breaks_in_the_name(self):
+        for sep in ("\u2028", "\u2029", "\x85", "\x0b", "\x7f"):
+            code, out = self.ctl("new", "ok-id", str(self.tmp / "x"), "--name", f"a{sep}b")
+            self.assertEqual(code, 1, repr(sep))
+            self.assertIn("one line", out)
+        self.assertFalse((self.tmp / "x").exists())
+        self.assertEqual(self.ctl("new", "ok-id", str(self.tmp / "y"), "--name", "Café \u00e9 \u4e2d")[0], 0)
+
+    def test_new_refuses_builtin_ids_and_trailing_newline(self):
+        for wid in ("clock", "sysmon", "pet", "fsck"):
+            code, out = self.ctl("new", wid, str(self.tmp / "x"))
+            self.assertEqual(code, 1, wid)
+            self.assertIn("built-in", out)
+        self.assertFalse((self.tmp / "x").exists())
+        code, out = self.ctl("new", "ok-id\n", str(self.tmp / "x"))
+        self.assertEqual(code, 1)
+        self.assertIn("invalid widget id", out)
+        self.assertFalse((self.tmp / "x").exists())
+
     def test_path_add_relative_to_the_callers_folder(self):
         self.assertEqual(self.ctl("new", "rel-w", str(self.tmp / "proj" / "rel-w"))[0], 0)
         self.addCleanup(self.ctl, "stop")

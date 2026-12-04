@@ -80,6 +80,55 @@ class IndexParsing(unittest.TestCase):
         self.assertEqual(meta["source"], "local")
         self.assertTrue(all(e["sha"] for e in entries if not e["private"]))
 
+    def test_trailing_newline_is_not_a_valid_id_sha_or_repo(self):
+        self.assertEqual(nav._parse_index({"widgets": [entry(id="qa-widget\n")]}), [])
+        self.assertIsNone(nav._parse_index({"widgets": [entry(sha=SHA_A + "\n")]})[0]["sha"])
+        self.assertIsNone(nav._parse_index({"widgets": [entry(repo="https://github.com/qa/qa-widget\n")]})[0]["sha"])
+        self.assertFalse(nav.REPO_RE.fullmatch("https://github.com/qa/qa-widget\n"))
+        self.assertFalse(nav.ID_RE.fullmatch("a\n"))
+
+    def test_malformed_repo_is_unpinned_not_reviewed(self):
+        for repo in ("", "http://github.com/a/b", "https://evil.example/a/b", "git@github.com:a/b"):
+            self.assertIsNone(nav._parse_index({"widgets": [entry(repo=repo)]})[0]["sha"], repo)
+
+    def test_index_url_scheme_is_https_or_file(self):
+        for ok in ("https://example.com/i.json", "file:///x/i.json", "HTTPS://example.com/i.json"):
+            nav._check_scheme(ok)
+        for bad in ("http://example.com/i.json", "ftp://example.com/i.json", "data:text/plain,{}", "/tmp/i.json", ""):
+            with self.assertRaises(ValueError, msg=bad):
+                nav._check_scheme(bad)
+        with mock.patch.multiple(nav, INDEX_OVERRIDE="http://127.0.0.1:9/i.json"):
+            entries, meta = nav.load_index()
+        self.assertEqual((entries, meta["source"]), ([], "none"))
+        self.assertIn("https:// and file://", meta["error"])
+
+    def test_git_runs_without_user_or_system_config(self):
+        cfg = Path(TMP.name) / "global-with-filter"
+        cfg.write_text("[ws]\n\tprobe = user-config\n")
+        with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(cfg)):
+            self.assertEqual(subprocess.run(["git", "config", "--get", "ws.probe"], capture_output=True, text=True).stdout.strip(), "user-config")
+            self.assertEqual(nav._git(["config", "--get", "ws.probe"], 5).stdout.strip(), "")     # isolated
+        with mock.patch.object(nav.subprocess, "run") as run:
+            nav._git(["status"], 5)
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_CONFIG_NOSYSTEM"]), (os.devnull, "1"))
+
+    def test_stale_cache_without_pins_loses_to_the_pinned_local_index(self):
+        raw = json.loads((REPO / "registry/index.json").read_text())
+        stale = {"widgets": [{k: v for k, v in w.items() if k not in ("sha", "version")} for w in raw["widgets"]]}
+        cache = Path(TMP.name) / "stale-cache.json"
+        cache.write_text(json.dumps({"fetchedAt": 1.0, "index": stale}))
+        def load(index):
+            cache.write_text(json.dumps({"fetchedAt": 1.0, "index": index}))
+            with mock.patch.multiple(nav, INDEX_URL="http://127.0.0.1:9/index.json", INDEX_OVERRIDE=None,
+                                     CACHE_FILE=cache, _last_fail=0.0):
+                return nav.load_index(refresh=True)
+        entries, meta = load(stale)
+        self.assertEqual(meta["source"], "local")
+        self.assertTrue(all(e["sha"] for e in entries if not e["private"]))
+        entries, meta = load(raw)                     # a pinned cache is as good as the local copy: the cache stays
+        self.assertEqual(meta["source"], "cache")
+
     def test_install_commands(self):
         cmds = nav.install_commands("https://github.com/qa/qa-widget", SHA_A, "/x/.installing")
         self.assertEqual(cmds, [
@@ -154,6 +203,16 @@ class Updates(WithApp):
         with self.assertRaisesRegex(nav.NavError, "no reviewed commit"):
             nav.op_update(self.app, {"id": "qa-widget"})
 
+    def test_reviewed_label_needs_head_on_the_pin(self):
+        top, head = self.fake_install("head")
+        self.index = [entry(sha=head)]
+        it = self.item()
+        self.assertTrue(it["pinned"] and not it["changedSincePin"])
+        git("-C", str(top), "commit", "--allow-empty", "-qm", "local")
+        it = self.item()
+        self.assertFalse(it["pinned"])
+        self.assertTrue(it["changedSincePin"])
+
     def test_update_refuses_edited_files(self):
         top, head = self.fake_install("head")
         (top / "main.js").write_text("// my edit\n")
@@ -200,6 +259,9 @@ class OfflineEndToEnd(WithApp):
                              '[protocol "file"]\n\tallow = always\n'
                              '[uploadpack]\n\tallowAnySHA1InWant = true\n')
         self.addCleanup(GITCONFIG.write_text, "")
+        p = mock.patch.dict(nav.GIT_ENV, GIT_CONFIG_GLOBAL=str(GITCONFIG))    # the test's url rewrite stands in for GitHub
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_install_then_update_to_the_pinned_commit_not_head(self):
         c1, c2, c3 = self.shas

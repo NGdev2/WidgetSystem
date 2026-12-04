@@ -37,7 +37,8 @@ widgetctl path add my-widget    # once: WidgetSystem now scans this folder
 widgetctl add my-widget         # put an instance on the desktop
 ```
 
-Edit any file and save: every instance of the widget remounts within about a second. Position, size,
+Edit a file and save: every instance of the widget remounts within about a second (not for `.md`, `.txt`
+and `.log` files, or inside `docs/`, `tracker/`, `test/`, `tests/` and `solo/`). Position, size,
 settings and storage are kept. Right-click the widget for its menu (settings, reload, remove).
 
 ## 3. Debug it
@@ -147,8 +148,9 @@ classes: [WIDGET_API.md, Theme](WIDGET_API.md#theme).
 ## 7. Performance rules
 
 All widgets share one full-screen transparent window. **Any visible change in any widget repaints that
-window, and each paint costs about 1 % of a core** (the web process, our host and the X server
-together). A widget that changes something 60 times a second costs about 45 % of a core. So:
+window, and each paint per second costs about 1 % of a core** (the web process, our host and the X
+server together). A widget that changes something 10 times a second costs about 9 % of a core; at 60
+a second the rate limit (50 paints/s) caps it at about 45 %. So:
 
 1. **No idle loops.** A widget that shows nothing new does nothing: no `ctx.raf` or `ctx.every` just to
    check whether something changed. Render when an event says so (a click, `settings`, `shared`,
@@ -257,8 +259,9 @@ users only to the commit in a newer index, never straight to your latest push.
 - **To release an update:** a pull request that changes `sha` and `version`. Reviewers read the diff
   between the old and the new commit (`https://github.com/you/my-widget/compare/<old>...<new>`), so
   small, focused releases get merged faster.
-- **Test your entry first:** `WIDGETSYSTEM_INDEX_URL=file:///path/to/WidgetSystem/registry/index.json widgetctl start`
-  runs WidgetSystem on your edited index; then `widgetctl install my-widget` as users will.
+- **Test your entry first:** `widgetctl stop`, then
+  `WIDGETSYSTEM_INDEX_URL=file:///path/to/WidgetSystem/registry/index.json widgetctl start`
+  runs WidgetSystem on your edited index (a running instance ignores the new environment; https:// and file:// only); then `widgetctl install my-widget` as users will.
 - After the merge, the widget shows up in everyone's Navigator within an hour (↻ refreshes it at once).
 
 Widgets you add with `widgetctl path add` keep working as before. They're your own folders, outside

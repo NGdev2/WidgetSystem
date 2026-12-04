@@ -89,6 +89,7 @@
 .ws-nav-pin { margin: 0 0 6px; font: 11px var(--ws-font-mono); letter-spacing: .02em; color: var(--ws-fg-muted); }
 .ws-nav-pin.rev::before { content: "✓ "; color: var(--ws-accent); }
 .ws-nav-pin.warn { color: var(--ws-yellow); }
+:root[data-ws-theme="glass"]:not([data-theme="dark"]) .ws-nav-pin.warn { color: #8a5a00; }   /* yellow is too faint on the light glass card */
 
 .ws-nav-detail { border-left: 1px solid var(--ws-border); overflow: auto; min-height: 0; }
 .ws-nav-detail-in { padding: 16px 18px 20px; display: flex; flex-direction: column; gap: 12px; }

@@ -198,6 +198,8 @@ function pinInfo(w) {
   if (w.source === 'dev') return { cls: 'warn', parts: ['your folder', 'not reviewed'] };
   if (w.installed && w.source === 'user') {
     if (!w.inIndex) return { cls: 'warn', parts: ['not in the index', 'not reviewed'] };
+    if (!w.updatable) return { cls: 'warn', parts: ['your folder', 'not reviewed'] };   // copied or linked: not an install of ours
+    if (w.changedSincePin) return { cls: 'warn', parts: ['changed since install', short(w.installedSha)] };
     if (w.pinned) return { cls: 'rev', parts: ['reviewed', ver(w.installedVersion || w.indexVersion), short(w.installedSha)] };
     return { cls: 'warn', parts: ['installed before pinning', short(w.installedSha)] };
   }

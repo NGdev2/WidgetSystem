@@ -129,6 +129,10 @@ def nav_browse(refresh):
             state = {"builtin": "built-in", "user": "installed", "dev": "your folder, not reviewed"}[w["source"]]
             if w.get("updateAvailable"):
                 state += ", update available"
+            if w.get("source") == "user" and w.get("updatable") and w["inIndex"] and not w.get("sha"):
+                state += ", update refused (unpinned)"
+            if w.get("changedSincePin"):
+                state += ", changed since install"
         else:
             state = "coming soon" if w["private"] else "-" if w.get("sha") else "unpinned, can't install"
         perms = f"  [{', '.join(w['permissions'])}]" if w.get("permissions") else ""
@@ -137,7 +141,7 @@ def nav_browse(refresh):
         if w.get("sha"):
             print(f"  {'':<16} reviewed: {pin_text(w.get('indexVersion'), w['sha'])}")
         if w.get("source") == "user" and w.get("installedSha"):
-            label = "installed" if w.get("pinned") else "installed before pinning"
+            label = "installed" if w.get("pinned") else "installed, changed since pinning" if w.get("changedSincePin") else "installed before pinning"
             print(f"  {'':<16} {label}: {pin_text(w.get('installedVersion'), w['installedSha'])}")
         if w.get("version") and w.get("path"):
             print(f"  {'':<16} widget.json v{w['version']}  {w['path']}")
@@ -212,7 +216,8 @@ def export_solo(target):
     shutil.copy2(REPO / "bin" / "widgetctl", solo / "bin" / "widgetctl")
     shutil.copy2(REPO / "LICENSE", solo / "LICENSE") if (REPO / "LICENSE").exists() else None
     rev = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    (solo / "VERSION").write_text(f"WidgetSystem {rev or 'unknown'}\n")
+    rev = rev or "unknown"
+    (solo / "VERSION").write_text(f"WidgetSystem {rev}\n")
     (solo / "README.md").write_text("A bundled copy of [WidgetSystem](https://github.com/NGdev2/WidgetSystem) so this widget\n"
                                     "runs standalone (`./run.sh`). Regenerate with `widgetctl export-solo <widget dir>`.\n")
     run = target / "run.sh"
@@ -223,6 +228,17 @@ def export_solo(target):
 
 TEMPLATE = REPO / "templates" / "starter"
 TEMPLATE_RENAME = {"widget.json.tmpl": "widget.json", "gitignore": ".gitignore"}
+
+
+def builtin_ids():
+    """Ids of the widgets shipped in widgets/ (the scanner lets them win over any other folder)."""
+    ids = set()
+    for d in (REPO / "widgets").iterdir() if (REPO / "widgets").is_dir() else ():
+        try:
+            ids.add(str(json.loads((d / "widget.json").read_text()).get("id") or d.name).lower())
+        except (OSError, ValueError, AttributeError):
+            ids.add(d.name.lower())
+    return ids
 
 
 def new_widget(args):
@@ -240,15 +256,17 @@ def new_widget(args):
     if not args or len(args) > 2 or args[0].startswith("-"):
         sys.exit('usage: widgetctl new <id> [dir] [--name "Name"]')
     wid = args[0]
-    if not ID_RE.match(wid):
+    if not ID_RE.fullmatch(wid):
         sys.exit(f"invalid widget id {wid!r}: use lowercase letters, digits and '-', starting with a letter or digit")
+    if wid in builtin_ids():
+        sys.exit(f"{wid!r} is the id of a built-in widget, which always wins over yours (it would never show up): pick another id")
     target = Path(args[1] if len(args) > 1 else wid).expanduser()
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         sys.exit(f"{target} already exists and is not empty; pick another folder")
     if not TEMPLATE.is_dir():
         sys.exit(f"the starter template is missing ({TEMPLATE}); run widgetctl from a WidgetSystem checkout")
     name = (name or " ".join(p.capitalize() for p in wid.split("-") if p) or wid).strip()
-    if not name or any(ord(c) < 32 for c in name):
+    if not name or len(name.splitlines()) != 1 or any(ord(c) < 32 or ord(c) == 0x7f for c in name):   # splitlines: U+2028/2029, NEL...
         sys.exit("the name must be one line of text")
     values = {"{{id}}": wid, "{{name}}": name, "{{year}}": time.strftime("%Y")}
     target.mkdir(parents=True, exist_ok=True)
