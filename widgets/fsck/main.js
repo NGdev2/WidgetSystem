@@ -715,8 +715,10 @@ export function mount(ctx) {
   // ---------------------------------------------------------------- patrol & health rounds
   async function patrol() {
     const ws = ctx.desktop.widgets().filter((w) => !w.expanded && w.id !== ctx.id).sort(() => Math.random() - 0.5).slice(0, 3);
-    for (const w of ws) {
+    const check = Math.random() < 0.35 ? Math.floor(Math.random() * ws.length) : -1;   // DS-23: now and then Orange too
+    for (const [i, w] of ws.entries()) {
       if (dueTear()) return false;   // a tear is due: the patrol can wait (WS-40)
+      if (i === check) await checkCreature();   // DS-23
       await go(w.rect.x + w.rect.w / 2, w.rect.y, 'back');
       await scan({ x: w.rect.x, y: w.rect.y, w: w.rect.w, h: Math.min(w.rect.h, 160) }, 'back');
       say(line('patrol', { name: w.widget }), { rl: true });
@@ -983,6 +985,7 @@ export function mount(ctx) {
     if (kind === 'freeze') return freeze(Number(data?.ms) || 3000);
     if (frozen) return;
     if (kind === 'tease' && (data?.defence === 'shoo' || data?.defence === 'argue')) return onDefence(data.defence);   // DS-22
+    if (from?.actor?.role === 'creature' && onCreature(kind, from.actor)) return;   // DS-23
     if (kind === 'pet') { pokeFace('done'); say(line('pet'), { rl: true }); }
     else if (kind === 'greet') { if (awake) { pokeFace('look'); say(line('greet'), { rl: true }); } }
     else if (kind === 'tease') { pokeFace('strain'); say(line('tease'), { rl: true }); }
@@ -1036,6 +1039,64 @@ export function mount(ctx) {
     await wait(2700);
     setLook({ face: 'idle', arm: 'down' });
     if (Math.random() < 0.5) { await wait(900); say(line('argueLast'), { force: true, duration: 1800 }); }
+  }
+
+  // ---------------------------------------------------------------- DS-23: Orange (DeskSprite's creature)
+  // He waves when fsck wakes up and heckles its repairs (WS-39 pokes `greet`, `tease`); fsck turns to him and answers
+  // by name, past its 20 s chatter limit but at most once per 15 s, so the exchange isn't lost. On ≤ 35 % of its
+  // patrols it checks on him: goes up beside him (never onto him), scans him, logs him and pokes him (`scan`), and
+  // he answers. Nothing runs between pokes and patrols: no timers, no polling.
+  // His lines go past the chatter limits (`force`), but never past "Talks" off: then fsck only turns, looks and scans.
+  let creatureSaid = 0;
+  const sayC = (text, duration) => ctx.settings.talk && say(text, { force: true, duration });
+  function answerCreature(text) {
+    if (!ctx.settings.talk || Date.now() - creatureSaid < 15000) return;
+    creatureSaid = Date.now();
+    say(text, { force: true, duration: 2400 });
+  }
+  function onCreature(kind, a) {
+    const name = String(a.name || 'creature').slice(0, 24), cx = a.rect.x + a.rect.w / 2;
+    if (kind === 'greet' && awake) {
+      ctx.after(rnd(500, 900), () => {
+        if (frozen || carried || stopped) return;
+        if (!me.script && !me.air && me.target == null) setLook({ flip: cx < me.x });   // only while standing: a roll keeps its heading
+        pokeFace('look', 1600);
+        answerCreature(line('orangeHi', { name }));
+      });
+      return true;
+    }
+    if (kind === 'tease' && job) {
+      ctx.after(rnd(600, 1000), () => { if (frozen || carried || stopped) return; pokeFace('strain'); answerCreature(line('teasedWork')); });
+      return true;
+    }
+    return false;
+  }
+  async function checkCreature() {
+    const find = () => ctx.desktop.actors().find((a) => a.role === 'creature' && a.layer === 'back' && a.state !== 'sleep' && a.state !== 'fight');
+    let c = find();
+    if (!c || ctx.desktop.sheet()) return;
+    const cx0 = c.rect.x + c.rect.w / 2, feet = c.rect.y + c.rect.h - 6, gap = c.rect.w / 2 + W / 2 + 16;
+    // beside him on his own surface when there's room (his widget or the floor), else on the floor under him
+    const surf = surfaces('back').find((p) => Math.abs(p.y - feet) < 16 && cx0 > p.x && cx0 < p.x + p.w);
+    const fits = (x) => !surf || (x - W / 2 > surf.x + 4 && x + W / 2 < surf.x + surf.w - 4);
+    // DS-23: a side counts only if it's on screen too (near an edge clampX would pull the spot back onto him)
+    const onScreen = (x) => clampX(x) === x, ok = (x) => fits(x) && onScreen(x);
+    const sides = [cx0 + (me.x < cx0 ? -gap : gap), cx0 + (me.x < cx0 ? gap : -gap)];
+    let x = sides.find(ok), y;
+    if (x != null) y = surf ? surf.y : ctx.desktop.size().h - 2;
+    else if (surf) { x = clampX(sides.find(onScreen) ?? sides[1]); y = ctx.desktop.size().h - 2; }   // no room up there: the floor under him
+    else return;                                                     // on the floor with no room on either side: no scan
+    await go(x, y, 'back');
+    c = find();
+    const name = String(c?.name || 'creature').slice(0, 24);
+    if (!c || Math.abs(c.rect.x + c.rect.w / 2 - me.x) > 220) { sayC(line('suspectGone')); return; }
+    setLook({ face: 'look', flip: c.rect.x + c.rect.w / 2 < me.x });
+    const scanned = scan({ x: c.rect.x - 4, y: c.rect.y - 4, w: c.rect.w + 8, h: c.rect.h + 8 }, 'back');
+    ctx.desktop.poke(c.id, { kind: 'scan' });
+    sayC(line('suspect', { name }), 2200);   // closes before his answer (2.3 s, DeskSprite)
+    logLine(`PID ${name}: scanned, suspicious`);
+    await scanned;
+    await wait(1600);
   }
 
   // ---------------------------------------------------------------- menu

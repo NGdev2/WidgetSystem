@@ -206,6 +206,7 @@ export function mount(ctx) {
     // Asleep: no decisions (decide() returns at once, so this used to restart the loop on every tick, WS-19), and
     // the "z" just hangs there (no steps: a sleeping Mochi paints nothing).
     if (pet.sleeping) { if (zzz.dataset.z !== '1') zzz.dataset.z = '1'; }
+    else if (visit && visitArrived()) return;                    // DS-23: walked up to Orange, now the poke
     else if ((pet.next -= 0.25) <= 0) { decide(); wakeLoop(); }
     if ((blinkT -= 0.25) < 0 && !pet.sleeping) { el.classList.add('blink'); ctx.after(130, () => el.classList.remove('blink')); blinkT = 12 + Math.random() * 12; }   // a blink is 2 full-layer paints: about every 18 s (WS-19)
     if (groundY() !== pet.y) wakeLoop();             // a platform moved or vanished
@@ -246,6 +247,7 @@ export function mount(ctx) {
     if (!pet.sleeping) return;
     pet.sleeping = false;
     el.classList.remove('sleep');
+    el.setActorState({ state: 'idle' });   // DS-23: the others see it awake again
     renderNest();
   }
 
@@ -293,6 +295,7 @@ export function mount(ctx) {
   // Mochi adores fsck and follows it around "helping" (which slows fsck down).
   ctx.every(4000, () => {
     if (pet.sleeping || pet.dragged) return;   // following doesn't depend on "Talks sometimes"; only the chatter does
+    if (visit || maybeVisit()) return;          // DS-23: going over to Orange (see "neighbours" below)
     const fsck = ctx.desktop.actors().find((a) => a.role === 'repair' && a.layer === 'back' && a.state !== 'sleep');
     if (!fsck) return;
     const fx = fsck.rect.x + fsck.rect.w / 2;
@@ -307,6 +310,104 @@ export function mount(ctx) {
     }
   });
 
+  // ---------- neighbours (DS-23): Orange (DeskSprite's creature, role 'creature') and Mochi, through WS-39 pokes
+  // Incoming: pet → hearts, a squash and a purr; greet → a hop and a reply, sometimes a greet back; tag → it squeaks
+  // and hops away, then comes back and tags him once (a tag back is never answered); tease → it turns its back;
+  // freeze → a short shiver; gift → nom. Outgoing, on the 4 s follow timer: when Orange is awake on the same surface
+  // within ~260 px, at most once per 3 min and on 25 % of the ticks, it walks up beside him (60 px, never onto him)
+  // and greets or tags him. No new timers or loops: the walk is the usual move loop, the arrival is checked on the
+  // 250 ms decision timer, and only while a visit is pending.
+  const say = (t, ms = 1600) => ctx.settings.talk && ctx.say(t, { anchor: el, duration: ms });
+  const pickOne = (a) => a[(Math.random() * a.length) | 0];
+  const center = (a) => a.rect.x + a.rect.w / 2;
+  const BUSY = ['sleep', 'fight', 'tearIn', 'holeShow', 'defend', 'giveWay', 'returnBack', 'bedtime'];   // his states that mean "not now"
+  let visit = null, lastVisit = Date.now() - 120000;   // the first visit can come a minute after mounting
+  const orange = (id) => ctx.desktop.actors().find((a) => (id ? a.id === id : a.role === 'creature'));
+  const sameSurface = (a) => Math.abs(a.rect.y + a.rect.h - pet.y) < 40;
+  function maybeVisit() {
+    if (!pet.ground || Date.now() - lastVisit < 180000 || Math.random() >= 0.25) return false;
+    const o = orange();
+    if (!o || BUSY.includes(o.state) || o.layer !== 'back' || Math.abs(center(o) - pet.x) > 260 || !sameSurface(o)) return false;
+    lastVisit = Date.now();
+    visitTo(o, Math.random() < 0.6 ? 'greet' : 'tag');
+    return true;
+  }
+  function visitTo(a, kind, data = {}) {
+    const side = Math.sign(pet.x - center(a)) || 1;
+    visit = { id: a.id, kind, data, until: Date.now() + 8000 };
+    if (!sameSurface(a)) {                                           // a tag back: hop over to his surface
+      // DS-23: land on that surface, beside him (not past its end, not onto him); no room there: no visit
+      const fy = a.rect.y + a.rect.h, W = ctx.desktop.size().w;
+      const ps = platforms.find((r) => Math.abs(r.y - fy) < 6 && center(a) > r.x && center(a) < r.x + r.w);
+      const lo = ps ? ps.x + 14 : 30, hi = ps ? ps.x + ps.w - 14 : W - 30;
+      const tx = [side, -side].map((sd) => center(a) + sd * 60).find((x) => x >= lo && x <= hi);
+      if (tx == null || (!ps && fy < floor() - 6)) { visit = null; return; }
+      if (pet.ground) jumpTo(tx, fy); else visit = null;
+      return;
+    }
+    const surf = surfaceOf(pet.y);
+    const lo = surf ? surf.x + 14 : 30, hi = surf ? surf.x + surf.w - 14 : ctx.desktop.size().w - 30;
+    pet.target = Math.max(lo, Math.min(hi, center(a) + side * 60));
+    wakeLoop();
+  }
+  function visitArrived() {
+    if (!settled()) return false;
+    const v = visit; visit = null;
+    const a = orange(v.id);
+    if (!a || Date.now() > v.until || BUSY.includes(a.state) || Math.abs(center(a) - pet.x) > 120 || !sameSurface(a)) return false;
+    pet.dir = Math.sign(center(a) - pet.x) || pet.dir;
+    lastTf = '';
+    wakeLoop();
+    const r = ctx.desktop.poke(a.id, { kind: v.kind, ...v.data });
+    if (r.ok) {
+      squash(1.15, 0.85);
+      const name = a.name || 'friend';
+      say(v.kind === 'tag' ? pickOne(['tag! ♪', 'you\'re it!', v.data.back ? 'tag back!' : 'boop! tag!']) : pickOne([`hi ${name}!`, 'hello hello!', `${name}! ♥`]));
+    }
+    return true;
+  }
+  const hop = (vy) => { if (!pet.ground) return; pet.vy = vy; pet.ground = false; pet.on = null; squash(0.85, 1.15); wakeLoop(); };
+  ctx.on('actor-poke', ({ kind, data, from }) => {
+    if (pet.dragged) return;
+    const fa = from?.actor, fx = fa ? center(fa) : null;
+    if (pet.sleeping) { if (kind === 'freeze' || kind === 'tag') wake(); else return; }
+    const face = (away = false) => { if (fx != null) { pet.dir = (away ? -1 : 1) * (Math.sign(fx - pet.x) || 1); lastTf = ''; wakeLoop(); } };
+    if (kind === 'pet') {
+      face();
+      st.fun = clamp(st.fun + 4);
+      ctx.particles.burst({ preset: 'hearts', x: pet.x, y: pet.y - 50, count: 5, layer: 'back' });
+      squash(1.2, 0.8);
+      say(pickOne(['purr~', 'prrrr ♥', 'hehe, more']));
+    } else if (kind === 'greet') {
+      face();
+      hop(-300);
+      say(pickOne(['hi!', 'hiii ♪', 'oh! hello!']));
+      if (!data?.back && fa && Math.random() < 0.4) ctx.after(1400, () => { if (!pet.sleeping) ctx.desktop.poke(fa.id, { kind: 'greet', back: true }); });
+    } else if (kind === 'tag') {
+      const surf = surfaceOf(pet.y);
+      const away = fx != null ? Math.sign(pet.x - fx) || 1 : 1;
+      const lo = surf ? surf.x + 20 : 30, hi = surf ? surf.x + surf.w - 20 : ctx.desktop.size().w - 30;
+      say(pickOne(['eep!', 'hey!', 'hehe!']), 1200);
+      visit = null;
+      const x = Math.max(lo, Math.min(hi, pet.x + away * (90 + Math.random() * 60)));
+      // no room to flee up here: off the edge, down to the floor
+      if (pet.ground) { if (surf && Math.abs(x - pet.x) < 60) jumpTo(Math.max(30, Math.min(ctx.desktop.size().w - 30, pet.x + away * (110 + Math.random() * 50))), floor()); else jumpTo(x, surf ? surf.y : floor()); }
+      if (!data?.back && fa) ctx.after(2200 + Math.random() * 1200, () => { const a = orange(fa.id); if (a && !BUSY.includes(a.state) && !pet.sleeping && !pet.dragged) visitTo(a, 'tag', { back: true }); });
+    } else if (kind === 'tease') {
+      face(true);
+      say(pickOne(['hmph.', 'not talking to you.', '…']), 1400);
+    } else if (kind === 'freeze') {
+      el.classList.add('shiver');
+      ctx.after(1500, () => el.classList.remove('shiver'));
+      say('b-brr!', 1200);
+    } else if (kind === 'gift') {
+      face();
+      st.food = clamp(st.food + 10); save(); renderNest();
+      squash(1.2, 0.8);
+      say(pickOne(['nom nom', 'cookie!! ♥', 'nom… thank you!']));
+    }
+  });
+
   // ---------- life tick (stats are saved once a minute; load-time decay covers the rest)
   let lifeTicks = 0;
   ctx.every(5000, () => {
@@ -314,7 +415,7 @@ export function mount(ctx) {
     st.t = now();          // in memory (a remount decays from here); written to disk with the next save
     const h = new Date().getHours();
     const sleepy = st.energy < 15 || ((h >= 23 || h < 7) && Math.random() < 0.1);
-    if (sleepy && !pet.sleeping && pet.ground) { pet.sleeping = true; pet.target = null; el.classList.add('sleep'); }
+    if (sleepy && !pet.sleeping && pet.ground) { pet.sleeping = true; pet.target = null; visit = null; el.classList.add('sleep'); el.setActorState({ state: 'sleep' }); }   // DS-23: state
     if (pet.sleeping && st.energy > 95) wake();
     el.classList.toggle('sad', mood() < 30);
     if (lifeTicks++ % 12 === 0) save();   // first tick, then once a minute

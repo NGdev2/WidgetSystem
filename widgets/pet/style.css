@@ -43,3 +43,7 @@
 .pet[data-skin="neon"] .eye::after { display: none; }
 .pet[data-skin="neon"] .mouth { border-color: var(--c); }
 .pet[data-skin="neon"] .shadow { background: var(--c); opacity: .35; height: 2px; bottom: -2px; }
+
+/* DS-23: a short shiver when something freezes it (1.5 s at 8 steps a second, then main.js removes the class) */
+.pet.shiver .body { animation: pet-shiver .25s steps(2) 6; filter: saturate(.5) brightness(1.15); }
+@keyframes pet-shiver { 0% { translate: -1.5px 0; } 100% { translate: 1.5px 0; } }

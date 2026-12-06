@@ -46,6 +46,11 @@ export const LINES = {
   shooBack: ['…and we\'re back.', 'Nice try. Still my job.', 'Ticket says: fix. So: fix.'],
   argue: ['It has a ticket number. It\'s a hole.', 'Feature requests go through the tracker.', 'Squatter\'s rights don\'t apply to /dev/sheet0.', 'Windows have glass. This has edges.'],
   argueLast: ['Logged.', 'Agreed: it\'s a hole.', 'Bureaucrat and proud.', 'EXIT 0. Eventually.'],
+  // DS-23: Orange (DeskSprite's creature) waves, heckles, gets scanned
+  orangeHi: ['Hello, {name}. Touch nothing.', 'PID {name}: acknowledged.', 'Morning. Don\'t tear anything.', '{name}. I\'m watching your inodes.'],
+  teasedWork: ['I\'m in D state. Uninterruptible.', 'Spot noted. Spot ignored.', 'Feedback received: wontfix.', 'You tear, I tape. That\'s the deal.'],
+  suspect: ['PID {name}: suspicious.', 'Scanning {name}… one known tear on record.', '{name}: unsigned binary. Logged.', 'Checking {name} for loose pixels.'],
+  suspectGone: ['…and he\'s gone. Suspicious.', 'Moving target. Logged anyway.'],
 };
 
 const bags = new Map();
