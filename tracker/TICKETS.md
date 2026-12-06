@@ -4294,6 +4294,20 @@ the primary's origin + (66,32) because of the top bar and the dock, size 1854×1
 - **History:**
   - 2026-12-04 · PM · Open · filed from DS-22/WS-40 frame review
 
+## WS-44 · Mochi's tag-back fails silently next to Orange (DS-23 QA Lows)
+- **Type:** Bug (cosmetic) · **Severity:** Low · **Status:** Open · **Reporter:** QA (DS-23, filed by PM 2026-12-06)
+- **Items:**
+  1. Same-height widgets: `sameSurface` in `widgets/pet/main.js` compares only heights, so with Orange on a
+     neighbouring widget at the same height (widgets in a row), Mochi walks to the end of its own widget and gives up.
+     Compare the surface (widget id / x range), not only y.
+  2. Hop down to the floor: the hop sometimes lands on a widget on the way down, more than 120 px from Orange, and
+     the visit is dropped (1 in 3 tries). Aim the hop at a spot on his surface, or retry once from where it landed.
+  3. A tag-back visit doesn't set `lastVisit`, so Mochi's own visit can follow a tag game a few seconds later.
+- **Acceptance:** with Orange on a neighbouring same-height widget and on the floor below, Mochi's tag-back reaches
+  him (or says nothing and does nothing) in 5 of 5 tries; no visit within 60 s after a tag game; no new timers.
+- **History:**
+  - 2026-12-06 · PM · Open · collected from the DS-23 QA
+
 ## Performance notes, round 1 (2026-11-25)
 
 A/B in the QA instance, 3 alternations × 10 s (hidden case 15 s), means shown as *with* vs *without*.
